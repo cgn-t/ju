@@ -2,9 +2,10 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow'
 import ScienceOutlinedIcon from '@mui/icons-material/ScienceOutlined'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import {
-  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Skeleton, Table, TableBody,
-  TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, Skeleton, Tab, Table, TableBody,
+  TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography,
 } from '@mui/material'
+import OracleTab from './DbChangesOracle'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
 import { useState } from 'react'
@@ -22,14 +23,15 @@ import { MONO_FONT } from '../theme'
 type Pending = { key: string; version: string; title: string; table: string; column: string;
                  feature: string; script: string; applied: boolean }
 type HistoryRow = { id: number; at: string; by: string; dry_run: boolean; title: string; sql: string;
-                    ok: boolean; error: string | null; ms: number | null; rowcounts: number[] }
+                    ok: boolean; error: string | null; ms: number | null; rowcounts: number[]; target?: string }
+export type OracleInfo = { configured: boolean; target: string | null; user: string | null }
 type Info = { enabled: boolean; dialect: string; database: string | null; can_alter: boolean | null;
-              pending: Pending[]; history: HistoryRow[] }
+              pending: Pending[]; history: HistoryRow[]; oracle?: OracleInfo }
 type ResultSet = { columns: string[]; rows: unknown[][]; truncated: boolean }
-type RunResult = { ok: boolean; dry_run: boolean; error: string | null; ms: number; results: ResultSet[];
-                   rowcounts: number[] }
+export type RunResult = { ok: boolean; dry_run: boolean; error: string | null; ms: number; results: ResultSet[];
+                          rowcounts: number[]; target?: string }
 
-const fmtMs = (ms?: number | null) => (ms == null ? '—' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} sn`)
+export const fmtMs = (ms?: number | null) => (ms == null ? '—' : ms < 1000 ? `${ms} ms` : `${(ms / 1000).toLocaleString('tr-TR', { maximumFractionDigits: 2 })} sn`)
 
 export default function DbChanges() {
   useDocumentTitle('Veritabanı Değişiklikleri')
@@ -41,6 +43,9 @@ export default function DbChanges() {
   const [confirm, setConfirm] = useState<{ warnings: string[] } | null>(null)
   const [word, setWord] = useState('')
   const [shown, setShown] = useState<HistoryRow | null>(null)
+  // v3.9.47: Jumbo'nun kendi veritabanı (MSSQL) ya da veri çekilen Oracle
+  const [tab, setTab] = useState<'jumbo' | 'oracle'>('jumbo')
+  const [oracleSql, setOracleSql] = useState('')
 
   const info = useQuery<Info>({ queryKey: ['db-console'], queryFn: async () => (await api.get('/db-console')).data })
 
@@ -69,7 +74,7 @@ export default function DbChanges() {
 
   const header = (
     <PageHeader title="Veritabanı Değişiklikleri"
-                subtitle="GitHub'daki db/degisiklikler klasöründen aldığınız SQL'i yapıştırıp çalıştırın. Her çalıştırma kayıt altına alınır. Yalnız yöneticiler görür." />
+                subtitle="Jumbo veritabanında SQL çalıştırın ya da Oracle'dan veri sorgulayın. Her çalıştırma kayıt altına alınır. Yalnız yöneticiler görür." />
   )
   if (info.isError) return <Box>{header}<QueryError error={info.error} onRetry={() => info.refetch()} /></Box>
   if (!info.data) return <Box>{header}<Skeleton variant="rounded" height={520} /></Box>
@@ -78,9 +83,16 @@ export default function DbChanges() {
   const pendingCount = d.pending.filter((p) => !p.applied).length
   const risky = (confirm?.warnings.length ?? 0) > 0
 
+  const jumboLabel = `Jumbo veritabanı (${d.dialect === 'mssql' ? 'MSSQL' : d.dialect})`
   return (
     <Box>
       {header}
+      <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto"
+            sx={{ mb: 2.5, borderBottom: 1, borderColor: 'divider' }}>
+        <Tab value="jumbo" label={jumboLabel} sx={{ textTransform: 'none', fontWeight: 600 }} />
+        <Tab value="oracle" label="Oracle" sx={{ textTransform: 'none', fontWeight: 600 }} />
+      </Tabs>
+      {tab === 'oracle' ? <OracleTab info={d.oracle} sql={oracleSql} setSql={setOracleSql} /> : (<>
       {pendingCount > 0 && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           {pendingCount} bekleyen değişiklik var. Uygulanana kadar ona bağlı özellik kapalı kalır, uygulamanın geri kalanı normal çalışır.
@@ -147,6 +159,7 @@ export default function DbChanges() {
           </Panel>
         </Box>
       </Box>
+      </>)}
 
       <Box sx={{ mt: 2 }}>
         <Panel title="Geçmiş" pad={false}>
@@ -156,19 +169,20 @@ export default function DbChanges() {
             <TableContainer>
               <Table size="small">
                 <TableHead><TableRow>
-                  <TableCell>Tarih</TableCell><TableCell>Değişiklik</TableCell><TableCell>Çalıştıran</TableCell>
+                  <TableCell>Tarih</TableCell><TableCell>Veritabanı</TableCell><TableCell>Değişiklik</TableCell><TableCell>Çalıştıran</TableCell>
                   <TableCell>Sonuç</TableCell><TableCell>Süre</TableCell><TableCell />
                 </TableRow></TableHead>
                 <TableBody>
                   {d.history.map((h) => (
                     <TableRow key={h.id} hover>
                       <TableCell sx={{ whiteSpace: 'nowrap' }}>{fmtDate(h.at)}</TableCell>
-                      <TableCell>{h.title}{h.dry_run ? ' (deneme)' : ''}</TableCell>
+                      <TableCell>{h.target === 'oracle' ? 'Oracle' : 'Jumbo'}</TableCell>
+                      <TableCell>{h.title}{h.dry_run && h.target !== 'oracle' ? ' (deneme)' : ''}</TableCell>
                       <TableCell>{h.by}</TableCell>
                       <TableCell>
                         <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', flexWrap: 'wrap' }}>
                           <StatusPill size="small" tone={!h.ok ? 'error' : h.dry_run ? 'info' : 'success'}
-                                      label={!h.ok ? 'Hata' : h.dry_run ? 'Deneme' : 'Başarılı'} />
+                                      label={!h.ok ? 'Hata' : h.target === 'oracle' ? 'Okundu' : h.dry_run ? 'Deneme' : 'Başarılı'} />
                           {h.error && <Typography variant="caption" color="error">{h.error}</Typography>}
                         </Box>
                       </TableCell>
@@ -213,7 +227,7 @@ export default function DbChanges() {
       </Dialog>
 
       <Dialog open={shown !== null} onClose={() => setShown(null)} maxWidth="md" fullWidth>
-        <DialogTitle>{shown?.title}{shown?.dry_run ? ' (deneme)' : ''}</DialogTitle>
+        <DialogTitle>{shown?.title}{shown?.dry_run && shown?.target !== 'oracle' ? ' (deneme)' : ''}</DialogTitle>
         <DialogContent>
           <Typography variant="caption" color="text.secondary">{shown && `${fmtDate(shown.at)} · ${shown.by} · ${fmtMs(shown.ms)}`}</Typography>
           <Box component="pre" sx={{ fontFamily: MONO_FONT, fontSize: 12.5, whiteSpace: 'pre-wrap', bgcolor: 'action.hover',
@@ -221,7 +235,11 @@ export default function DbChanges() {
           {shown?.error && <Alert severity="error">{shown.error}</Alert>}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => { if (shown) { setSql(shown.sql); setTitle(shown.title); setResult(null) } setShown(null) }}>
+          <Button onClick={() => {
+            if (shown?.target === 'oracle') { setOracleSql(shown.sql); setTab('oracle') }
+            else if (shown) { setSql(shown.sql); setTitle(shown.title); setResult(null); setTab('jumbo') }
+            setShown(null)
+          }}>
             Düzenleyiciye al
           </Button>
           <Button variant="contained" onClick={() => setShown(null)}>Kapat</Button>
@@ -231,11 +249,12 @@ export default function DbChanges() {
   )
 }
 
-function ResultView({ r }: { r: RunResult }) {
+export function ResultView({ r }: { r: RunResult }) {
+  const oracle = r.target === 'oracle'
   if (!r.ok) {
     return (
       <Alert severity="error" sx={{ mt: 1.5 }}>
-        <b>{r.dry_run ? 'Deneme' : 'Çalıştırma'} başarısız</b> ({fmtMs(r.ms)}). Hiçbir şey değişmedi.
+        <b>{oracle ? 'Sorgu' : r.dry_run ? 'Deneme' : 'Çalıştırma'} başarısız</b> ({fmtMs(r.ms)}). Hiçbir şey değişmedi.
         <Box sx={{ fontFamily: MONO_FONT, fontSize: 12.5, mt: 0.5 }}>{r.error}</Box>
       </Alert>
     )
@@ -243,10 +262,13 @@ function ResultView({ r }: { r: RunResult }) {
   return (
     <Box sx={{ mt: 1.5 }}>
       <Alert severity="success">
+        {oracle ? <><b>Sorgu tamamlandı</b>, {fmtMs(r.ms)}. {r.results.length === 0 ? 'Sonuç dönmedi.'
+          : r.results.map((rs) => `${rs.rows.length}${rs.truncated ? '+' : ''} satır`).join(', ') + '.'} Oracle'da hiçbir şey değişmez (yalnız okuma).</> : <>
         <b>{r.dry_run ? 'Deneme başarılı' : 'Uygulandı'}</b>, {fmtMs(r.ms)}.{' '}
         {r.dry_run ? 'Değişiklik geri alındı, veritabanında hiçbir şey değişmedi. Kalıcı yapmak için "Çalıştır…" deyin.'
           : 'Değişiklik kalıcı olarak kaydedildi.'}
         {r.rowcounts.length > 0 && ` Etkilenen satır: ${r.rowcounts.join(', ')}.`}
+        </>}
       </Alert>
       {r.results.map((rs, i) => (
         <TableContainer key={i} sx={{ mt: 1.5, maxHeight: 360, border: 1, borderColor: 'divider', borderRadius: 1 }}>
