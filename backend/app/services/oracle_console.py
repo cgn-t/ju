@@ -9,7 +9,10 @@
   • Kim, ne zaman, hangi sorgu ve sonuç mevcut AuditLog tablosuna yazılır (yeni tablo yok).
 """
 
+import logging
+import os
 import re
+import threading
 import time
 
 from fastapi import Request
@@ -20,6 +23,8 @@ from app.db.models import User
 from app.services import db_console
 from app.services.audit import log_action
 from app.services.settings_service import get_category
+
+logger = logging.getLogger(__name__)
 
 ACTION_QUERY = "db_console_oracle"
 MASK = "********"
@@ -80,16 +85,69 @@ def public_info(db: Session) -> dict:
             "user": cfg.get("user") or None}
 
 
-def _connect(cfg: dict):
-    import oracledb  # thin mod (varsayılan): Instant Client gerekmez
+# Thin mod bazı eski kurulumları desteklemez: kullanıcı şifresi yalnız eski 10g biçiminde
+# saklanıyorsa (DPY-3015) ya da Oracle 12.1'den eskiyse (DPY-3010). Bu durumda imajdaki Oracle
+# Instant Client ile "thick" moda geçilip yeniden bağlanılır (v3.9.48). Thick mod süreç başına
+# bir kez açılır ve sonraki bağlantılar da onu kullanır.
+_THICK_ERRORS = ("DPY-3015", "DPY-3010")
+_thick_lock = threading.Lock()
 
-    if not configured(cfg):
-        raise OracleNotConfigured()
+
+def client_lib_dir() -> str:
+    return os.environ.get("ORACLE_CLIENT_LIB_DIR") or "/opt/oracle/instantclient"
+
+
+def thick_available() -> bool:
+    d = client_lib_dir()
+    return os.path.isdir(d) and any(n.startswith("libclntsh") for n in os.listdir(d))
+
+
+def _enable_thick() -> bool:
+    import oracledb
+
+    with _thick_lock:
+        if not oracledb.is_thin_mode():
+            return True
+        if not thick_available():
+            return False
+        try:
+            oracledb.init_oracle_client(lib_dir=client_lib_dir())
+        except Exception:
+            logger.exception("Oracle Instant Client yüklenemedi (%s)", client_lib_dir())
+            return False
+        logger.info("Oracle thick mod açıldı (Instant Client: %s)", client_lib_dir())
+        return True
+
+
+def _open(cfg: dict):
+    import oracledb
+
     oracledb.defaults.fetch_lobs = False  # CLOB → metin, BLOB → bayt (yalnız bu modül oracledb kullanır)
-    conn = oracledb.connect(user=cfg["user"], password=cfg["password"], dsn=dsn_of(cfg),
-                            tcp_connect_timeout=float(min(cfg["timeout_seconds"], 60)))
+    params = {"user": cfg["user"], "password": cfg["password"], "dsn": dsn_of(cfg)}
+    if oracledb.is_thin_mode():
+        params["tcp_connect_timeout"] = float(min(cfg["timeout_seconds"], 60))
+    conn = oracledb.connect(**params)
     conn.call_timeout = cfg["timeout_seconds"] * 1000
     return conn
+
+
+def _connect(cfg: dict):
+    if not configured(cfg):
+        raise OracleNotConfigured()
+    try:
+        return _open(cfg)
+    except Exception as exc:
+        if any(code in str(exc) for code in _THICK_ERRORS) and _enable_thick():
+            return _open(cfg)
+        raise
+
+
+def client_mode() -> str:
+    try:
+        import oracledb
+        return "thin" if oracledb.is_thin_mode() else "thick"
+    except Exception:
+        return "yok"
 
 
 def error_text(exc: Exception) -> str:
@@ -102,7 +160,9 @@ def error_text(exc: Exception) -> str:
         "ORA-12541": " (bu adreste dinleyen yok: sunucu/port yanlış ya da kapalı)",
         "DPY-6005": " (sunucuya ulaşılamadı: ağ, firewall ya da adres)",
         "DPY-4011": " (bağlantı kapandı)",
-        "DPY-3010": " (bu Oracle sürümü thin modu desteklemiyor: Oracle 12.1 ve üstü gerekir)",
+        "DPY-3010": " (bu Oracle sürümü için Oracle Instant Client gerekir; imajda bulunamadı)",
+        "DPY-3015": " (kullanıcının şifresi eski 10g biçiminde; Oracle Instant Client gerekir ama imajda bulunamadı. "
+                    "Ya v3.9.48+ imajı kullanın ya da DBA şifreyi yeniden belirlesin)",
         "DPI-1067": " (sorgu süre sınırını aştı)",
         "DPY-4024": " (sorgu süre sınırını aştı)",
     }
@@ -133,8 +193,9 @@ def test_connection(db: Session, override: dict | None = None) -> dict:
         return {"success": False, "message": error_text(exc), "ms": int((time.monotonic() - started) * 1000)}
     ms = int((time.monotonic() - started) * 1000)
     return {"success": True, "ms": ms, "database": db_name, "user": sess_user, "schema": schema,
-            "version": version,
-            "message": f"Bağlantı başarılı: {db_name} (Oracle {version}), kullanıcı {sess_user}, {ms} ms"}
+            "version": version, "mode": client_mode(),
+            "message": f"Bağlantı başarılı: {db_name} (Oracle {version}), kullanıcı {sess_user}, {ms} ms"
+                       + (" · Oracle Instant Client ile (thick mod)" if client_mode() == "thick" else "")}
 
 
 def statements(sql: str) -> list[str]:

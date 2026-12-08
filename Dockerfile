@@ -26,9 +26,21 @@ ENV TZ=Europe/Istanbul
 # pymssql pip tekerlekleri FreeTDS'i kendi içinde barındırır → Microsoft ODBC deposu,
 # imza/SHA1 ve libgssapi derdi YOK. Sadece nginx kurulur.
 RUN DEBIAN_FRONTEND=noninteractive apt-get update \
- && apt-get install -y --no-install-recommends nginx ca-certificates tzdata \
+ && apt-get install -y --no-install-recommends nginx ca-certificates tzdata libaio1 curl unzip \
  && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone \
  && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
+
+# Oracle Instant Client 19c (v3.9.48): Oracle'dan veri çekerken python-oracledb önce "thin" modu
+# (istemcisiz) dener; kullanıcı şifresi eski 10g biçimindeyse (DPY-3015) ya da Oracle 12.1'den
+# eskiyse bu istemciyle "thick" moda geçer. 19c, Oracle 11.2 ve üstüne bağlanır; tam "basic"
+# paket Türkçe karakter kümelerini (WE8ISO8859P9, TR8MSWIN1254) de içerir.
+ARG ORACLE_IC_URL=https://download.oracle.com/otn_software/linux/instantclient/1927000/instantclient-basic-linux.x64-19.27.0.0.0dbru.zip
+ENV ORACLE_CLIENT_LIB_DIR=/opt/oracle/instantclient
+RUN mkdir -p /opt/oracle && cd /opt/oracle \
+ && curl -fsSLo ic.zip "$ORACLE_IC_URL" && unzip -q ic.zip && rm ic.zip \
+ && mv instantclient_* instantclient \
+ && rm -f instantclient/*jdbc* instantclient/*.jar instantclient/uidrvci instantclient/adrci instantclient/genezi \
+ && echo /opt/oracle/instantclient > /etc/ld.so.conf.d/oracle-instantclient.conf && ldconfig
 
 WORKDIR /app
 COPY backend/requirements.txt ./

@@ -113,3 +113,44 @@ def test_live_oracle_query_and_audit(client, auth_headers, console_on, monkeypat
     hist = client.get("/api/db-console", headers=auth_headers).json()["history"]
     assert hist[0]["target"] == "oracle" and hist[0]["ok"] is False
     assert hist[1]["target"] == "oracle" and hist[1]["ok"] is True
+
+
+def test_thick_fallback_on_old_password_verifier(monkeypatch):
+    """v3.9.48: DPY-3015 (eski 10g şifre biçimi) gelirse Instant Client ile thick moda geçip yeniden dener."""
+    calls = {"open": 0, "thick": 0}
+
+    def fake_open(cfg):
+        calls["open"] += 1
+        if calls["open"] == 1:
+            raise Exception("DPY-3015: password verifier type 0x939 is not supported by python-oracledb in thin mode")
+        return "conn"
+
+    def fake_thick():
+        calls["thick"] += 1
+        return True
+
+    monkeypatch.setattr(oracle_console, "_open", fake_open)
+    monkeypatch.setattr(oracle_console, "_enable_thick", fake_thick)
+    cfg = {"host": "h", "port": 1521, "service_name": "s", "user": "u", "password": "p", "dsn": "", "timeout_seconds": 30}
+    assert oracle_console._connect(cfg) == "conn"
+    assert calls == {"open": 2, "thick": 1}
+
+
+def test_no_client_gives_clear_message(monkeypatch):
+    def fake_open(cfg):
+        raise Exception("DPY-3015: password verifier type 0x939 is not supported by python-oracledb in thin mode")
+
+    monkeypatch.setattr(oracle_console, "_open", fake_open)
+    monkeypatch.setattr(oracle_console, "client_lib_dir", lambda: "/yok/instantclient")
+    cfg = {"host": "h", "port": 1521, "service_name": "s", "user": "u", "password": "p", "dsn": "", "timeout_seconds": 30}
+    with pytest.raises(Exception) as ei:
+        oracle_console._connect(cfg)
+    assert "10g" in oracle_console.error_text(ei.value)
+
+
+def test_other_errors_do_not_switch_mode(monkeypatch):
+    monkeypatch.setattr(oracle_console, "_open", lambda cfg: (_ for _ in ()).throw(Exception("ORA-01017: invalid credential")))
+    monkeypatch.setattr(oracle_console, "_enable_thick", lambda: pytest.fail("thick denenmemeli"))
+    cfg = {"host": "h", "port": 1521, "service_name": "s", "user": "u", "password": "p", "dsn": "", "timeout_seconds": 30}
+    with pytest.raises(Exception):
+        oracle_console._connect(cfg)
