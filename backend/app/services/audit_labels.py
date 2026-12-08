@@ -39,6 +39,7 @@ ACTION_LABELS = {
     "regression_end": "Regresyon testi bitti", "regression_auto": "Regresyon otomatik kontrol",
     "regression_lab": "Regresyon test hazırlığı", "regression_cleanup": "Regresyon test verisi temizlendi",
     "db_console_run": "Veritabanı değişikliği", "db_console_try": "Veritabanı değişikliği (deneme)",
+    "db_console_oracle": "Oracle sorgusu",
 }
 
 # İşlem rengi (UI çip) — kategori renginden bağımsız, işlemin doğasına göre
@@ -208,7 +209,7 @@ def summarize(action: str, details) -> str:
     if action == "regression_mark":
         res = {"pass": "Geçti", "fail": "Kaldı", "skip": "Atlandı"}.get(details.get("result"), "işaret kaldırıldı")
         return f"{details.get('scenario') or ''}: {res}" + (f" — {details['note']}" if details.get("note") else "")
-    if action in ("db_console_run", "db_console_try"):
+    if action in ("db_console_run", "db_console_try", "db_console_oracle"):
         st = "başarılı" if details.get("ok") else f"HATA: {details.get('error') or ''}"
         return f"{details.get('title') or ''} — {st}"
     if action == "regression_lab":
