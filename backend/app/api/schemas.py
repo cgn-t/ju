@@ -394,6 +394,10 @@ class DomainOut(DomainBase, ORMModel):
 class MappingCreate(BaseModel):
     certificate_id: int
     mapping_type: str = Field(pattern="^(server|client)$")
+    # Yalnız Trusted (client): aynı seviyede zaten Trusted sertifika varken ne yapılacağı.
+    # None → kullanıcıya sorulur (409 + code="trusted_same_level"); "add" → ek Trusted olarak
+    # doğrudan eklenir (eski yerinde kalır); "transfer" → devir önerisi açılır.
+    trusted_mode: str | None = Field(default=None, pattern="^(add|transfer)$")
 
 
 # ---- Canlı zincir çekme (domain eklerken) ----

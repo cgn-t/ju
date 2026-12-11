@@ -656,11 +656,11 @@ def attach_certificate(request: Request, domain_id: int, body: MappingCreate,
 
     if body.mapping_type == "client":
         # TRUSTED: zincir zorunluluğu yok — leaf/intermediate/root teker teker bağlanabilir.
-        # ONAY MODELİ — baypas kapatma: bu domainde aynı tipte başka bir sertifika EŞLİYSE
-        # yeni eşleme eklemek fiilen DEVİRDİR (detach+attach ya da pause+attach ile onay
-        # atlanmasın — is_active FİLTRESİ YOK; pasife alınıp eklenmesi de devir sayılır).
-        # Yalnız AYNI seviyedeki (root/intermediate/leaf) client sertifika çakışmadır — farklı
-        # seviyeler trust olarak birlikte durabilir; root → leaf gibi değişiklik talebi ÜRETİLMEZ.
+        # Aynı seviyede (root/intermediate/leaf) başka bir Trusted sertifika bağlıysa kullanıcıya
+        # SORULUR (v3.9.49): eski yerinde kalarak EK Trusted olarak eklemek ya da devir önerisi
+        # açmak. Trusted eklemek eskisini kaldırmadığı için onay atlatma sayılmaz; bu işlemi zaten
+        # yalnız domainin SY ekibi/admin yapabilir. Daha önce reddedilmiş bir devir yalnız devir
+        # seçeneğini kapatır, ek Trusted eklemeyi engellemez. Farklı seviyeler sorulmadan eklenir.
         cert_level = normalize_cert_type(cert.cert_type)
         collision = next(
             (m for m in (db.query(CertificateDomainMap)
@@ -668,26 +668,42 @@ def attach_certificate(request: Request, domain_id: int, body: MappingCreate,
                                  CertificateDomainMap.mapping_type == "client",
                                  CertificateDomainMap.certificate_id != cert.id).all())
              if normalize_cert_type(m.certificate.cert_type) == cert_level), None)
-        if collision is not None:
+        if collision is not None and body.trusted_mode is None:
+            old = collision.certificate
+            rejected = renewal.attach_transfer_rejected(db, cert, old, domain, "client")
+            raise HTTPException(status_code=409, detail={
+                "code": "trusted_same_level",
+                "existing_id": old.id, "existing_name": old.name,
+                "transfer_rejected": rejected,
+                "message": (f"'{domain.domain}' domaininde aynı seviyede zaten Trusted sertifika var: "
+                            f"{old.name}. Bu bir yenileme ise devir önerisi oluşturmanızı öneririz "
+                            f"(onaylanınca {old.name} domainden kalkar). Yeni sertifikayı "
+                            f"{old.name} yanına ek Trusted olarak da ekleyebilirsiniz.")})
+        if collision is not None and body.trusted_mode == "transfer":
             prop = renewal.propose_attach_transfer(
                 db, cert, collision.certificate, domain, "client",
                 username=user.username, request=request)
             if prop is None:
-                # RED KALICI: bu granülün devri daha önce REDDEDİLDİ — rutin attach yeniden açamaz.
+                # RED KALICI: bu granülün devri daha önce REDDEDİLDİ — devir yeniden açılmaz,
+                # ama kullanıcı sertifikayı ek Trusted olarak ekleyebilir.
                 db.rollback()
                 raise HTTPException(status_code=409, detail=(
                     f"'{domain.domain}' için bu değişiklik ({collision.certificate.name} → {cert.name}) "
-                    f"daha önce reddedildi ve kalıcıdır. Yeniden önermek gerekiyorsa sertifika "
-                    f"detayından 'Değişiklik Talebi Oluştur' ile bilinçli olarak yeniden başlatın."))
+                    f"daha önce reddedildi. Sertifikayı ek Trusted olarak ekleyebilir ya da sertifika "
+                    f"detayından 'Değişiklik Talebi Oluştur' ile bilinçli olarak yeniden başlatabilirsiniz."))
             db.commit()
             return JSONResponse(status_code=202, content={
                 "status": "proposal_created", "proposal_id": prop.id,
-                "message": f"'{domain.domain}' zaten aktif bir client sertifikası "
-                           f"({collision.certificate.name}) taşıyor. Doğrudan değiştirilemez — "
-                           f"değişiklik talebi oluşturuldu, SY ekibi onayı bekleniyor."})
+                "message": f"Değişiklik talebi oluşturuldu ({collision.certificate.name} → {cert.name}). "
+                           f"SY ekibi onaylayınca {cert.name} bağlanır, {collision.certificate.name} kalkar."})
         db.add(CertificateDomainMap(certificate_id=cert.id, domain_id=domain.id, mapping_type="client"))
-        log_action(db, user.username, "create", "certificate_domain_map", None,
-                   {"domain": domain.domain, "cert": cert.name, "type": "client"}, request)
+        info = {"domain": domain.domain, "cert": cert.name, "type": "client"}
+        if collision is not None:
+            info["extra_trusted"] = True
+            info["existing"] = collision.certificate.name
+        # Eylem adı ≤20 karakter (prod AuditLog.Action NVARCHAR(20))
+        log_action(db, user.username, "trusted_extra_add" if collision is not None else "create",
+                   "certificate_domain_map", None, info, request)
         db.commit()
         return _to_out(_query(db).filter(Domain.id == domain_id).first())
 
