@@ -336,6 +336,14 @@ def propose_attach_transfer(db: Session, new_cert: Certificate, old_cert: Certif
     return prop
 
 
+def attach_transfer_rejected(db: Session, new_cert: Certificate, old_cert: Certificate,
+                             domain: Domain, mapping_type: str) -> bool:
+    """Bu domainde eski → yeni devri (aynı eşleme tipi) daha önce REDDEDİLDİ mi?"""
+    return _granule_proposal(db, old_id=old_cert.id, new_id=new_cert.id, domain_id=domain.id,
+                             mapping_type=mapping_type, dep_id=None,
+                             statuses=("rejected",)) is not None
+
+
 def apply_proposal(db: Session, prop: TransferProposal, username: str,
                    request: Request | None) -> None:
     """Devrin TEK mutasyon kapısı. Yalnız onaydan sonra çağrılır. İdempotent.

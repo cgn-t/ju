@@ -292,6 +292,12 @@ def check_domain(db: Session, domain: Domain) -> Domain:
     for m in server_mappings:
         bound_by_type.setdefault(normalize_cert_type(m.certificate.cert_type), {})[
             m.certificate.fingerprint_sha256] = m.certificate
+    # Domainde Trusted (client) olarak bağlı ara/kök sertifikalar: sunulurlarsa o seviye
+    # "Trusted olarak bağlı" notuyla eşleşmiş sayılır (v3.9.49). Leaf Server'la karşılaştırılır.
+    trusted_fps: dict[str, Certificate] = {
+        m.certificate.fingerprint_sha256: m.certificate for m in domain.certificate_mappings
+        if m.mapping_type == "client" and m.certificate.fingerprint_sha256
+        and normalize_cert_type(m.certificate.cert_type) != "leaf"}
 
     try:
         served_raw = fetch_served_chain(host, port)
@@ -335,6 +341,10 @@ def check_domain(db: Session, domain: Domain) -> Domain:
                                                 "reason": "SÜRESİ DOLMUŞ"}
                 else:
                     levels[served.cert_type] = {"status": "match", "matched_certificate": matched.name}
+            elif served.fingerprint_sha256 in trusted_fps:
+                levels[served.cert_type] = {"status": "match",
+                                            "matched_certificate": trusted_fps[served.fingerprint_sha256].name,
+                                            "note": "Trusted olarak bağlı"}
             else:
                 levels[served.cert_type] = {"status": "mismatch"}
         served_types = {s.cert_type for s in served_list}

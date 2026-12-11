@@ -22,7 +22,7 @@ ACTION_LABELS = {
     "vault_sync": "Vault senkronizasyonu", "duplicate_detected": "Mükerrer tespit",
     "propose": "Değişiklik talebi", "approve": "Talep onayı", "propose_reject": "Talep reddi",
     "propose_cancel": "Talep iptali", "supersede_apply": "Değişiklik uygulandı",
-    "trusted_add_apply": "Trust store'a eklendi",
+    "trusted_add_apply": "Trust store'a eklendi", "trusted_extra_add": "Ek trusted eklendi",
     "server_add_apply": "Bağlantı eklendi (talep)", "server_remove_apply": "Bağlantı kaldırıldı (talep)",
     "date_fix_apply": "Tarih güncellendi (talep)",
     "login": "Giriş", "login_failed": "Başarısız giriş",
@@ -44,7 +44,7 @@ ACTION_LABELS = {
 # İşlem rengi (UI çip) — kategori renginden bağımsız, işlemin doğasına göre
 ACTION_TONE = {
     "create": "success", "import": "success", "adopt": "success", "approve": "success",
-    "supersede_apply": "success", "trusted_add_apply": "success", "add_member": "success",
+    "supersede_apply": "success", "trusted_add_apply": "success", "trusted_extra_add": "success", "add_member": "success",
     "server_add_apply": "success", "server_remove_apply": "warning", "date_fix_apply": "success",
     "update": "info", "propose": "info", "vault_sync": "info", "chain_repair": "info",
     "delete": "error", "login_failed": "error", "pwd_change_failed": "error",

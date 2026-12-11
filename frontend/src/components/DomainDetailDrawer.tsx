@@ -101,6 +101,8 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
   const [mappingType, setMappingType] = useState<'server' | 'client'>('server')
   const [replaceOld, setReplaceOld] = useState(true)
   const [nameMismatch, setNameMismatch] = useState<string | null>(null)
+  // Aynı seviyede zaten Trusted sertifika varken yeni Trusted seçildi: kullanıcı karar verir
+  const [trustedAsk, setTrustedAsk] = useState<TrustedSameLevel | null>(null)
   useEffect(() => setNameMismatch(null), [domainId])
   const [importEnvironment, setImportEnvironment] = useState('')
   const [openCertId, setOpenCertId] = useState<number | null>(null)
@@ -147,19 +149,36 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
   }
 
   const attach = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (trustedMode?: 'add' | 'transfer') =>
       (await api.post(`/domains/${domainId}/certificates`, {
         certificate_id: selectedCert!.id, mapping_type: mappingType,
+        ...(trustedMode ? { trusted_mode: trustedMode } : {}),
       })).data,
-    onSuccess: (d: { warning?: string } | null) => {
-      enqueueSnackbar('Sertifika bağlandı', { variant: 'success' })
+    onSuccess: (d: { warning?: string; status?: string; message?: string } | null, trustedMode) => {
+      setTrustedAsk(null)
+      if (d?.status === 'proposal_created') {
+        // Bağlanmadı: devir önerisi SY onayı bekliyor — "bağlandı" demek yanıltır
+        enqueueSnackbar(d.message ?? 'Değişiklik talebi oluşturuldu, SY onayı bekleniyor',
+                        { variant: 'info', autoHideDuration: TRANSFER_TOAST_MS })
+      } else {
+        enqueueSnackbar(trustedMode === 'add' ? 'Ek Trusted sertifika olarak bağlandı' : 'Sertifika bağlandı',
+                        { variant: 'success' })
+      }
       if (d?.warning) {
         enqueueSnackbar(d.warning, { variant: 'warning', autoHideDuration: TRANSFER_TOAST_MS })
       }
       setSelectedCert(null)
       invalidate()
     },
-    onError: (e) => enqueueSnackbar(apiErrorMessage(e), { variant: 'error' }),
+    onError: (e) => {
+      const detail = isAxiosError(e) ? e.response?.data?.detail : undefined
+      if (detail && typeof detail === 'object' && !Array.isArray(detail)
+          && detail.code === 'trusted_same_level') {
+        setTrustedAsk(detail as TrustedSameLevel)
+        return
+      }
+      enqueueSnackbar(apiErrorMessage(e), { variant: 'error' })
+    },
   })
 
   const liveCheck = useMutation({
@@ -397,7 +416,7 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
                   <CertificatePicker
                     remote={{ is_active: true, cert_type: mappingType === 'server' ? 'leaf' : undefined }}
                     label="Sertifika seç (ad, SKI, Serial Number ile ara)"
-                    value={selectedCert} onChange={setSelectedCert}
+                    value={selectedCert} onChange={(c) => { setSelectedCert(c); setTrustedAsk(null) }}
                     disabledIds={alreadyMapped} disabledLabel="zaten bağlı"
                   />
                   {mappingType === 'server' && (
@@ -415,10 +434,38 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
                     </TextField>
                     <Button variant="contained" startIcon={<AddLinkIcon />} sx={{ px: 3, flexShrink: 0 }}
                             disabled={!selectedCert || alreadyMapped.has(selectedCert.id) || attach.isPending}
-                            onClick={() => attach.mutate()}>
+                            onClick={() => attach.mutate(undefined)}>
                       Bağla
                     </Button>
                   </Stack>
+                  {trustedAsk && mappingType === 'client' && selectedCert && (
+                    <Alert severity="info" data-testid="trusted-same-level"
+                           onClose={() => setTrustedAsk(null)}>
+                      <Typography variant="body2" sx={{ mb: 1 }}>{trustedAsk.message}</Typography>
+                      {trustedAsk.transfer_rejected && (
+                        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                          Bu devir daha önce reddedildiği için devir önerisi yeniden açılamaz; sertifikayı
+                          ek Trusted olarak ekleyebilirsiniz.
+                        </Typography>
+                      )}
+                      <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                        <Button size="small" variant="contained" disabled={attach.isPending}
+                                onClick={() => attach.mutate('add')}>
+                          Ek Trusted olarak ekle
+                        </Button>
+                        {!trustedAsk.transfer_rejected && (
+                          <Button size="small" variant="outlined" disabled={attach.isPending}
+                                  onClick={() => attach.mutate('transfer')}>
+                            Devir önerisi oluştur
+                          </Button>
+                        )}
+                        <Button size="small" color="inherit" disabled={attach.isPending}
+                                onClick={() => setTrustedAsk(null)}>
+                          Vazgeç
+                        </Button>
+                      </Stack>
+                    </Alert>
+                  )}
                 </Stack>
               </SectionBox>
             )}
@@ -569,3 +616,10 @@ function chainChip(d: Domain, chain: MappedCert[]): { label: string; color: Tone
     : { label: 'Root kayıtlı değil', color: 'default' }
 }
 
+interface TrustedSameLevel {
+  code: 'trusted_same_level'
+  existing_id: number
+  existing_name: string
+  transfer_rejected: boolean
+  message: string
+}

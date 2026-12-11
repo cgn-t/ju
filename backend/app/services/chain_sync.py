@@ -106,6 +106,16 @@ def sync_domain_chain_certs(db: Session, domain: Domain, served_chain: list[x509
                       Certificate.is_active == True).all()):
         bound_by_type.setdefault(normalize_cert_type(m.certificate.cert_type), []).append(m)
 
+    # CANLI: bu domainde TRUSTED (client) olarak zaten bağlı ara/kök sertifikalar için öneri
+    # açılmaz (v3.9.49, sahip kararı) — sunulmaları "bağlı" sayılır: EKLE önerisi çıkmaz, devir
+    # hedefi olmaz; seviyede eşleşme varmış gibi Server'da kalan eskisi için yalnız KALDIR
+    # önerilir. Leaf istisnadır: domainin kendi sertifikasıdır, takip için Server bağlantısı gerekir.
+    trusted_ids: set[int] = set()
+    if live:
+        trusted_ids = {m.certificate_id for m in db.query(CertificateDomainMap).filter(
+            CertificateDomainMap.domain_id == domain.id,
+            CertificateDomainMap.mapping_type == "client").all()}
+
     for cert_type in ("root", "intermediate", "leaf"):
         seen = seen_by_type.get(cert_type, [])
         if not seen:
@@ -113,6 +123,8 @@ def sync_domain_chain_certs(db: Session, domain: Domain, served_chain: list[x509
         bound = bound_by_type.get(cert_type, [])
         seen_ids = {r.id for r in seen}
         bound_ids = {m.certificate_id for m in bound}
+        if cert_type != "leaf":
+            bound_ids |= seen_ids & trusted_ids  # Trusted bağlı olan bağlı sayılır (yalnız canlı)
         stale = [m for m in bound if m.certificate_id not in seen_ids]
         unbound = [r for r in seen if r.id not in bound_ids]
         if live:
