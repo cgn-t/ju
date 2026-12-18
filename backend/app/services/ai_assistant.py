@@ -29,7 +29,7 @@ from app.core.security import page_visible
 from app.core.textmatch import fold
 from app.core.timeutil import ISTANBUL
 from app.db.models import User
-from app.services import ai_data, wiki
+from app.services import ai_data, ai_learning, wiki
 from app.services.settings_service import get_category
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,16 @@ GUIDE_PROMPT = ("Jumbo'nun nasıl kullanılacağı sorulursa (bir iş nerede, na
                 "cevabı oradaki bilgiye dayandır.")
 NO_GUIDE_PROMPT = ("Jumbo için bir kullanım kılavuzu tanımlı değil. Bir işin Jumbo'da nasıl yapılacağı "
                    "sorulursa ekran adlarını tahmin etme; emin değilsen bilmediğini söyle.")
+
+
+# Cevap görünümü (v3.9.51): panel Markdown tablolarını sıralanabilir, renkli tabloya çevirir.
+TABLE_PROMPT = (
+    "Biçim: 3 ya da daha fazla kaydı listelerken Markdown tablosu kullan (başlık satırı + | --- | ayıracı). "
+    "İlk sütunda kaydın adını aracın 'link'i ile bağlantı olarak ver. Bitişe kalan gün sütununun başlığı "
+    "'Kalan Gün', bitiş tarihi sütununun başlığı 'ValidTo' olsun (YYYY-MM-DD); evet/hayır değerlerini "
+    "'Evet'/'Hayır' yaz. Sayım/dağılım sorularında (ekip başına, duruma göre …) iki sütunlu tablo ver: ad ve "
+    "sayı. Tablodan önce bir cümlelik özet yaz; tablo 40 satırdan uzunsa toplamı söyleyip ilk 40'ı göster. "
+    "Önemli bir uyarıyı '> ' ile başlayan satırda ver.")
 
 
 class AiError(Exception):
@@ -571,6 +581,19 @@ def run_tool(db: Session, user: User, name: str, raw_args: str | dict | None,
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
+def _clean_args(name: str, raw_args) -> dict:
+    """Öğrenme için saklanan araç değerleri: yalnız tanımlı alanlar, boşlar atılır."""
+    entry = TOOLS.get(name)
+    if entry is None:
+        return {}
+    try:
+        args = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
+    except ValueError:
+        return {}
+    allowed = set(entry[1]["properties"])
+    return {k: v for k, v in (args or {}).items() if k in allowed and v not in (None, "", [])}
+
+
 # ---------------------------------------------------------------- sohbet
 def _wiki_digest(db: Session) -> str:
     """Araçsız mod: kılavuz metni (bütçe kadar) sistem mesajına eklenir."""
@@ -621,6 +644,7 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
             "Kayıtlardan söz ederken aracın verdiği 'link' ile Markdown bağlantısı ver, ör. "
             "[web.firma.com](/domains?domain=12).",
             "Araçlardaki saatler Türkiye saatidir.",
+            TABLE_PROMPT,
         ]
     else:
         lines.append("Jumbo kayıtlarına erişimin yok; kayıtlarla ilgili sorularda kullanıcıyı ilgili ekrana yönlendir.")
@@ -651,7 +675,8 @@ def _clean_history(messages: list[dict]) -> list[dict]:
 
 
 def ask(db: Session, user: User, messages: list[dict], page: str | None = None) -> dict:
-    """→ {"answer": str, "tools_used": [str], "tool_mode": bool}"""
+    """→ {"answer": str, "tools_used": [str], "tool_mode": bool, "learned_used": int, "trace": str}
+    trace: sunucunun imzaladığı soru + araç yolu; 👍/👎 geri bildirimde geri gelir (ai_learning)."""
     cfg = get_category(db, "ai", mask_secrets=False)
     if not is_available(cfg):
         raise AiError("AI asistanı kapalı ya da ayarları eksik (Ayarlar > AI Asistanı).")
@@ -662,8 +687,24 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None) 
         raise AiError(f"Bugünkü soru sınırına ulaştınız ({cfg.get('daily_limit')}). Yarın tekrar deneyin.")
 
     with_tools = bool(cfg.get("use_tools", True))
-    convo = [{"role": "system", "content": system_prompt(cfg, user, page, with_tools, db)}] + history
+    question = history[-1]["content"]
+    learned = ai_learning.similar(db, question) if cfg.get("learn_enabled", True) else []
+
+    def _system(tools_on: bool) -> dict:
+        text = system_prompt(cfg, user, page, tools_on, db)
+        block = ai_learning.prompt_block(learned if tools_on else
+                                         [i for i in learned if i.get("tur") == "duzeltme"])
+        return {"role": "system", "content": text + ("\n" + block if block else "")}
+
+    convo = [_system(with_tools)] + history
     used: list[str] = []
+    calls_made: list[dict] = []
+
+    def _done(answer: str) -> dict:
+        return {"answer": answer, "tools_used": used, "tool_mode": with_tools,
+                "learned_used": len(learned),
+                "trace": ai_learning.sign_trace(user.username, question, calls_made, answer)}
+
     for _ in range(MAX_TOOL_ROUNDS + 1):
         body = {"model": cfg["model"], "messages": convo, "temperature": 0.2}
         if with_tools:
@@ -675,20 +716,19 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None) 
             if with_tools and exc.status in (400, 422) and not used:
                 logger.warning("AI servisi araçlı isteği reddetti, araçsız deneniyor: %s", exc.text[:200])
                 with_tools = False
-                convo[0] = {"role": "system", "content": system_prompt(cfg, user, page, False, db)}
+                convo[0] = _system(False)
                 continue
             raise
         msg = _message(data)
         calls = msg.get("tool_calls") or []
         if not calls or not with_tools:
-            return {"answer": (msg.get("content") or "").strip() or "(AI boş cevap döndürdü)",
-                    "tools_used": used, "tool_mode": with_tools}
+            return _done((msg.get("content") or "").strip() or "(AI boş cevap döndürdü)")
         convo.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
         for call in calls:
             fn = (call.get("function") or {})
             name = fn.get("name") or ""
             used.append(name)
+            calls_made.append({"ad": name, "args": _clean_args(name, fn.get("arguments"))})
             convo.append({"role": "tool", "tool_call_id": call.get("id") or name,
                           "content": run_tool(db, user, name, fn.get("arguments"), cfg)})
-    return {"answer": "Bu soru için çok fazla adım gerekti; soruyu daha dar sormayı deneyin.",
-            "tools_used": used, "tool_mode": with_tools}
+    return _done("Bu soru için çok fazla adım gerekti; soruyu daha dar sormayı deneyin.")

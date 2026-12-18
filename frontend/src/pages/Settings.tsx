@@ -18,6 +18,7 @@ import { api, apiErrorMessage } from '../api/client'
 import { formatAuditTime } from '../utils/auditFormat'
 import type { AppUser, ScanTarget, Tag, Team, TeamMember } from '../api/types'
 import { useAuth } from '../auth/AuthContext'
+import AiLearnedPanel from '../components/AiLearnedPanel'
 import AuditLogPanel from '../components/AuditLogPanel'
 import LdapQueryPanel from '../components/LdapQueryPanel'
 import MailHistoryPanel from '../components/MailHistoryPanel'
@@ -1855,6 +1856,18 @@ function AiTab() {
       <AiSuggestionsEditor
         value={Array.isArray(form.suggestions) ? (form.suggestions as string[]) : []}
         onChange={(list) => setForm((f) => ({ ...f, suggestions: list }))} />
+      <Box>
+        <Divider sx={{ mb: 1 }} />
+        <SectionLabel>AI'ın Öğrendikleri</SectionLabel>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          Kullanıcılar cevabın altındaki 👍 ile doğru cevabın <b>yolunu</b> (hangi kayıtlara nasıl bakıldığını)
+          öğretir; bu hemen etkin olur. 👎 ile yazılan “doğrusu” notları sizin onayınızdan sonra kullanılır.
+          Benzer bir soru gelince en uygun 3 kayıt AI'a talimat olarak eklenir. Sayılar saklanmaz; AI veriyi her
+          seferinde güncel okur.
+        </Typography>
+        {bool('learn_enabled', 'Geri bildirimden öğrensin (👍 / 👎)')}
+        <AiLearnedPanel />
+      </Box>
       <AiGuideSection form={form} setForm={setForm} />
       {bool('skip_cert_verify', 'TLS sertifikasını doğrulama (yalnız dev; AI servisi ve wiki için)')}
       <Stack direction="row" spacing={2}>

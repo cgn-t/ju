@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.security import require_role
 from app.db.models import User
 from app.db.session import get_db
-from app.services import ai_assistant, wiki
+from app.services import ai_assistant, ai_learning, wiki
 from app.services.audit import log_standalone
 from app.services.settings_service import get_category
 
@@ -34,6 +34,7 @@ def ai_status(db: Session = Depends(get_db), _: User = Depends(require_role("vie
     return {"enabled": ai_assistant.is_available(cfg),
             "name": cfg.get("assistant_name") or "Jumbo AI",
             "suggestions": _suggestions(cfg.get("suggestions")),
+            "learn": bool(cfg.get("learn_enabled", True)),
             "guide_url": (cfg.get("wiki_url") or "").strip() or None}
 
 
@@ -56,8 +57,83 @@ def ai_chat(request: Request, body: dict = Body(...), db: Session = Depends(get_
         raise HTTPException(status_code=400, detail=str(exc))
     log_standalone(user.username, "ai_ask", "ai", None,
                    {"question": question[:500], "success": True,
-                    "tools": sorted(set(result["tools_used"]))}, request)
+                    "tools": sorted(set(result["tools_used"])),
+                    "learned": result.get("learned_used") or 0}, request)
     return result
+
+
+# ---------------------------------------------------------------- öğrenme (v3.9.51)
+@router.post("/feedback")
+def ai_feedback(request: Request, body: dict = Body(...), db: Session = Depends(get_db),
+                user: User = Depends(require_role("viewer"))):
+    """body: {"trace": <cevaptaki trace>, "vote": "up"|"down", "note": "doğrusu …"}"""
+    cfg = get_category(db, "ai", mask_secrets=True)
+    if not cfg.get("learn_enabled", True):
+        raise HTTPException(status_code=400, detail="AI öğrenmesi Ayarlar'da kapalı.")
+    vote = body.get("vote") if isinstance(body, dict) else None
+    trace = body.get("trace") if isinstance(body, dict) else None
+    if vote not in ("up", "down") or not isinstance(trace, str) or not trace:
+        raise HTTPException(status_code=400, detail="trace ve vote (up/down) gerekli")
+    note = str(body.get("note") or "")
+    try:
+        result = ai_learning.feedback(db, user.username, user.full_name, trace, vote, note)
+        question = ai_learning.read_trace(trace, user.username).get("q") or ""
+    except ai_learning.LearnError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    log_standalone(user.username, "ai_feedback", "ai", result["id"],
+                   {"vote": vote, "question": question[:300], "note": note[:300]}, request)
+    return result
+
+
+@router.get("/learned")
+def ai_learned(db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
+    """Yönetici: öğrenilenler, en yeniler önce (bekleyenler en üstte)."""
+    items = ai_learning.load(db)
+    order = {"bekliyor": 0, "aktif": 1, "kapali": 2}
+    items.sort(key=lambda i: i.get("son") or i.get("zaman") or "", reverse=True)
+    items.sort(key=lambda i: order.get(i.get("durum"), 3))   # kararlı: grup içinde en yeni üstte
+    return {"items": items, "max": ai_learning.MAX_ITEMS}
+
+
+@router.post("/learned")
+def ai_learned_add(request: Request, body: dict = Body(...), db: Session = Depends(get_db),
+                   user: User = Depends(require_role("admin"))):
+    try:
+        item = ai_learning.add_manual(db, user.full_name or user.username,
+                                      str(body.get("soru") or ""), str(body.get("not") or ""))
+    except ai_learning.LearnError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    log_standalone(user.username, "ai_learned", "ai", item["id"],
+                   {"change": "eklendi", "question": item["soru"][:300], "note": item["not"][:300]}, request)
+    return item
+
+
+@router.put("/learned/{item_id}")
+def ai_learned_update(item_id: str, request: Request, body: dict = Body(...), db: Session = Depends(get_db),
+                      user: User = Depends(require_role("admin"))):
+    values = {k: body[k] for k in ("soru", "not", "durum") if k in body}
+    try:
+        item = ai_learning.update(db, user.full_name or user.username, item_id, values)
+    except ai_learning.LearnError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    change = {"aktif": "etkinleştirildi", "kapali": "kapatıldı", "bekliyor": "beklemeye alındı"}.get(
+        values.get("durum"), "düzenlendi")
+    log_standalone(user.username, "ai_learned", "ai", item_id,
+                   {"change": change, "question": item.get("soru", "")[:300], "note": item.get("not", "")[:300]},
+                   request)
+    return item
+
+
+@router.delete("/learned/{item_id}")
+def ai_learned_delete(item_id: str, request: Request, db: Session = Depends(get_db),
+                      user: User = Depends(require_role("admin"))):
+    try:
+        item = ai_learning.delete(db, item_id)
+    except ai_learning.LearnError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    log_standalone(user.username, "ai_learned", "ai", item_id,
+                   {"change": "silindi", "question": item.get("soru", "")[:300]}, request)
+    return {"ok": True}
 
 
 @router.post("/test")
