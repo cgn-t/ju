@@ -61,6 +61,28 @@ describe('AiAssistant', () => {
       messages: [{ role: 'user', content: 'Bitecekler?' }], page: '/domains' })
   })
 
+  it('👍 yolu öğretir, 👎 notu yöneticiye gönderir', async () => {
+    apiGet.mockResolvedValue({ data: { ...ON, learn: true } })
+    apiPost.mockImplementation(async (url: string) => (url === '/ai/chat'
+      ? { data: { answer: 'Cevap', tools_used: ['sertifika_ara'], tool_mode: true, learned_used: 1, trace: 'iz-1' } }
+      : { data: { durum: 'aktif', mesaj: 'Teşekkürler, bu yolu öğrendim.' } }))
+    renderPage(<AiAssistant />)
+    await userEvent.click(await screen.findByRole('button', { name: "Fil'a sor" }))
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Bitecekler?{Enter}')
+    expect(await screen.findByText('Baktığı yerler: SSL Sertifikaları, Öğrendikleri')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Doğru cevap' }))
+    expect(await screen.findByText('Teşekkürler, bu yolu öğrendim.')).toBeTruthy()
+    expect(apiPost).toHaveBeenCalledWith('/ai/feedback', { trace: 'iz-1', vote: 'up', note: '' })
+    expect((screen.getByRole('button', { name: 'Yanlış cevap' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Dolmuşlar?{Enter}')
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Yanlış cevap' })).toHaveLength(2))
+    await userEvent.click(screen.getAllByRole('button', { name: 'Yanlış cevap' })[1])
+    await userEvent.type(screen.getByLabelText('Doğrusu ne olmalıydı? (isteğe bağlı)'), 'Pasifleri sayma')
+    await userEvent.click(screen.getByRole('button', { name: 'Yöneticiye gönder' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ai/feedback', { trace: 'iz-1', vote: 'down', note: 'Pasifleri sayma' }))
+  })
+
   it('kılavuz cevabındaki wiki linki yeni sekmede açılır', async () => {
     apiGet.mockResolvedValue({ data: ON })
     apiPost.mockResolvedValue({ data: {

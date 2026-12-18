@@ -34,7 +34,7 @@ ACTION_LABELS = {
     "trigger": "Tetikleme", "rerun": "Yeniden çalıştırma", "retry": "Adım tekrarı",
     "cancel": "İptal", "ct-scan": "CT izleme", "mail_retry": "Mail yeniden kuyruğa",
     "name_mismatch_ok": "Adres uyumsuzluğu onayı", "chain_repair": "Zincir düzeltme",
-    "ai_ask": "AI sorusu",
+    "ai_ask": "AI sorusu", "ai_feedback": "AI geri bildirimi", "ai_learned": "AI öğrendikleri",
     "regression_start": "Regresyon testi başladı", "regression_mark": "Regresyon senaryosu",
     "regression_end": "Regresyon testi bitti", "regression_auto": "Regresyon otomatik kontrol",
     "regression_lab": "Regresyon test hazırlığı", "regression_cleanup": "Regresyon test verisi temizlendi",
@@ -201,6 +201,11 @@ def summarize(action: str, details) -> str:
         return f"{details.get('job', '')} {st}" + (f" — {', '.join(bits)}" if bits else "")
     if action == "ai_ask":
         return details.get("question") or ""
+    if action == "ai_feedback":
+        vote = "👍" if details.get("vote") == "up" else "👎"
+        return f"{vote} {details.get('question') or ''}" + (f" — {details['note']}" if details.get("note") else "")
+    if action == "ai_learned":
+        return f"{details.get('change') or ''}: {details.get('question') or ''}"
     if action == "test":
         return f"{details.get('target', '')}: {'başarılı' if details.get('success') else 'BAŞARISIZ'}"
     if action == "regression_start":

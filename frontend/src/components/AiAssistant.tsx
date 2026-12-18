@@ -5,18 +5,23 @@ import KeyboardDoubleArrowLeftIcon from '@mui/icons-material/KeyboardDoubleArrow
 import KeyboardDoubleArrowRightIcon from '@mui/icons-material/KeyboardDoubleArrowRight'
 import LightbulbOutlinedIcon from '@mui/icons-material/LightbulbOutlined'
 import RestartAltIcon from '@mui/icons-material/RestartAlt'
+import ThumbDownOutlinedIcon from '@mui/icons-material/ThumbDownOutlined'
+import ThumbUpOutlinedIcon from '@mui/icons-material/ThumbUpOutlined'
+import ThumbDownIcon from '@mui/icons-material/ThumbDown'
+import ThumbUpIcon from '@mui/icons-material/ThumbUp'
 import SendIcon from '@mui/icons-material/Send'
 import {
-  Box, ButtonBase, CircularProgress, Drawer, IconButton, Link as MuiLink, Menu, MenuItem, Stack,
+  Box, Button, ButtonBase, CircularProgress, Drawer, IconButton, Menu, MenuItem, Stack,
   TextField, ThemeProvider, Tooltip, Typography, createTheme, type Theme,
 } from '@mui/material'
 import { useMutation } from '@tanstack/react-query'
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { api, apiErrorMessage } from '../api/client'
 import { useAiStatus } from '../hooks/useAiStatus'
 import { AI_ASK_EVENT } from '../utils/aiAsk'
 import AiLauncher from './AiLauncher'
+import { AiText } from './AiMarkdown'
 import JumboAiIcon from './JumboAiIcon'
 import { BRAND_DARK } from '../theme'
 
@@ -24,8 +29,11 @@ import { BRAND_DARK } from '../theme'
 // (sessionStorage) tutulur; AI yalnız OKUR. Neyi görebileceğine sunucu karar verir (Ayarlar'daki
 // tam erişim; kişisel bilgiler hiçbir zaman verilmez). "Nasıl yapılır" sorularını kurum wiki'sindeki
 // Kullanım Kılavuzu'ndan cevaplar.
-type ChatMessage = { role: 'user' | 'assistant'; content: string; error?: boolean; sources?: string[] }
-type AiAnswer = { answer: string; tools_used: string[]; tool_mode: boolean }
+type ChatMessage = {
+  role: 'user' | 'assistant'; content: string; error?: boolean; sources?: string[]
+  trace?: string; vote?: 'up' | 'down'; voteMsg?: string     // öğrenme (v3.9.51)
+}
+type AiAnswer = { answer: string; tools_used: string[]; tool_mode: boolean; learned_used?: number; trace?: string }
 
 const STORE_KEY = 'jumbo.ai.chat'
 const BIG_KEY = 'jumbo.ai.big'
@@ -65,57 +73,7 @@ function readStored(): ChatMessage[] {
   }
 }
 
-// Satır içi: **kalın**, `kod` ve [metin](/yol) bağlantıları (iç yollar sayfayı açar, wiki gibi dış
-// adresler yeni sekmede).
-function inline(text: string): ReactNode[] {
-  const out: ReactNode[] = []
-  const re = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`/g
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index))
-    const key = `${m.index}`
-    if (m[1]) {
-      const href = m[2]
-      out.push(href.startsWith('/')
-        ? <MuiLink key={key} component={Link} to={href}>{m[1]}</MuiLink>
-        : <MuiLink key={key} href={href} target="_blank" rel="noreferrer">{m[1]}</MuiLink>)
-    } else if (m[3]) {
-      out.push(<b key={key}>{m[3]}</b>)
-    } else {
-      out.push(<Box key={key} component="code" sx={{ fontSize: 12.5, bgcolor: 'action.hover', px: 0.5, borderRadius: 0.5 }}>{m[4]}</Box>)
-    }
-    last = m.index + m[0].length
-  }
-  if (last < text.length) out.push(text.slice(last))
-  return out
-}
-
-// Basit Markdown: başlık (#), madde (- / *), numaralı adım (1.) ve paragraflar.
-export function AiText({ text }: { text: string }) {
-  return (
-    <>
-      {text.split('\n').map((line, i) => {
-        const bullet = line.match(/^\s*([-*•]|\d+[.)])\s+(.*)$/)
-        const heading = line.match(/^#{1,4}\s+(.*)$/)
-        if (!line.trim()) return <Box key={i} sx={{ height: 6 }} />
-        if (heading) return <Typography key={i} sx={{ fontWeight: 700, fontSize: 14, mt: 0.5 }}>{inline(heading[1])}</Typography>
-        if (bullet) {
-          return (
-            <Box key={i} sx={{ display: 'flex', gap: 0.75, pl: 0.5 }}>
-              <Box component="span" sx={{ flexShrink: 0, minWidth: 14, whiteSpace: 'nowrap', color: /\d/.test(bullet[1]) ? 'primary.main' : undefined,
-                                          fontWeight: /\d/.test(bullet[1]) ? 700 : undefined }}>
-                {/\d/.test(bullet[1]) ? bullet[1].replace(')', '.') : '•'}
-              </Box>
-              <Box sx={{ minWidth: 0 }}>{inline(bullet[2])}</Box>
-            </Box>
-          )
-        }
-        return <Fragment key={i}><Box>{inline(line)}</Box></Fragment>
-      })}
-    </>
-  )
-}
+export { AiText }
 
 export default function AiAssistant() {
   const location = useLocation()
@@ -156,8 +114,9 @@ export default function AiAssistant() {
       page: location.pathname + location.search,
     })).data,
     onSuccess: (d) => setMessages((ms) => [...ms, {
-      role: 'assistant', content: d.answer,
-      sources: [...new Set((d.tools_used ?? []).map((t) => SOURCE_LABELS[t]).filter(Boolean))],
+      role: 'assistant', content: d.answer, trace: d.trace,
+      sources: [...new Set([...(d.tools_used ?? []).map((t) => SOURCE_LABELS[t]).filter(Boolean),
+                            ...(d.learned_used ? ['Öğrendikleri'] : [])])],
     }]),
     onError: (e) => setMessages((ms) => [...ms, { role: 'assistant', content: apiErrorMessage(e), error: true }]),
   })
@@ -178,7 +137,22 @@ export default function AiAssistant() {
     return () => window.removeEventListener(AI_ASK_EVENT, onAsk)
   }, [])
 
+  // 👍/👎: AI işe yarayan yolu öğrenir; 👎 notu yönetici onayından sonra kullanılır (v3.9.51)
+  const [noteFor, setNoteFor] = useState<number | null>(null)
+  const [note, setNote] = useState('')
+  const vote = useMutation({
+    mutationFn: async ({ trace, v, text }: { i: number; trace: string; v: 'up' | 'down'; text?: string }) =>
+      (await api.post<{ mesaj: string }>('/ai/feedback', { trace, vote: v, note: text ?? '' })).data,
+    onSuccess: (d, { i, v }) => {
+      setMessages((ms) => ms.map((m, n) => (n === i ? { ...m, vote: v, voteMsg: d.mesaj } : m)))
+      setNoteFor(null)
+      setNote('')
+    },
+    onError: (e, { i }) => setMessages((ms) => ms.map((m, n) => (n === i ? { ...m, voteMsg: apiErrorMessage(e) } : m))),
+  })
+
   if (!enabled) return null
+  const learn = status.learn !== false
   const name = status.name || 'Jumbo AI'
   const suggestions = status.suggestions ?? []
 
@@ -290,11 +264,48 @@ export default function AiAssistant() {
                         <Typography variant="caption" sx={{ flexGrow: 1 }}>
                           {m.sources?.length ? `Baktığı yerler: ${m.sources.join(', ')}` : ''}
                         </Typography>
+                        {m.voteMsg && <Typography variant="caption" color={m.vote ? 'success.main' : 'error.main'}>{m.voteMsg}</Typography>}
+                        {learn && m.trace && (
+                          <>
+                            <Tooltip title={m.vote ? '' : 'Doğru cevap — AI bu yolu öğrenir'}>
+                              <span>
+                                <IconButton size="small" aria-label="Doğru cevap" disabled={!!m.vote || vote.isPending}
+                                            onClick={() => vote.mutate({ i, trace: m.trace!, v: 'up' })}>
+                                  {m.vote === 'up' ? <ThumbUpIcon sx={{ fontSize: 15 }} color="success" /> : <ThumbUpOutlinedIcon sx={{ fontSize: 15 }} />}
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                            <Tooltip title={m.vote ? '' : 'Yanlış ya da eksik — doğrusunu yazın'}>
+                              <span>
+                                <IconButton size="small" aria-label="Yanlış cevap" disabled={!!m.vote || vote.isPending}
+                                            onClick={() => { setNoteFor(noteFor === i ? null : i); setNote('') }}>
+                                  {m.vote === 'down' ? <ThumbDownIcon sx={{ fontSize: 15 }} color="error" /> : <ThumbDownOutlinedIcon sx={{ fontSize: 15 }} />}
+                                </IconButton>
+                              </span>
+                            </Tooltip>
+                          </>
+                        )}
                         <Tooltip title="Kopyala">
                           <IconButton size="small" aria-label="Cevabı kopyala" onClick={() => copy(m.content)}>
                             <ContentCopyIcon sx={{ fontSize: 15 }} />
                           </IconButton>
                         </Tooltip>
+                      </Box>
+                    )}
+                    {noteFor === i && !m.vote && (
+                      <Box sx={{ mt: 0.75, p: 1.25, border: 1, borderColor: 'divider', borderRadius: 2, bgcolor: 'background.paper' }}>
+                        <TextField fullWidth size="small" multiline minRows={2} autoFocus value={note}
+                                   onChange={(e) => setNote(e.target.value)}
+                                   label="Doğrusu ne olmalıydı? (isteğe bağlı)"
+                                   placeholder="Ör. Manuel bitiş tarihli domainleri de saymalıydı" />
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 1 }}>
+                          <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
+                            Yönetici onaylayınca benzer sorularda AI buna dikkat eder.
+                          </Typography>
+                          <Button size="small" onClick={() => setNoteFor(null)}>Vazgeç</Button>
+                          <Button size="small" variant="contained" disabled={vote.isPending}
+                                  onClick={() => vote.mutate({ i, trace: m.trace!, v: 'down', text: note })}>Yöneticiye gönder</Button>
+                        </Box>
                       </Box>
                     )}
                   </Box>

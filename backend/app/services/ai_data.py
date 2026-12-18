@@ -33,13 +33,13 @@ LONG_TEXT = {"live_check_detail": 1500, "definition": 1500, "details": 1000}
 # diğer zaman kolonları (oluşturma, gönderim …) UTC'den Türkiye saatine çevrilir.
 CALENDAR_DATES = {"valid_from", "valid_to", "expire_date"}
 
-PERSONAL_ACTIONS = ("ai_ask", "login", "login_failed")
+PERSONAL_ACTIONS = ("ai_ask", "ai_feedback", "ai_learned", "login", "login_failed")
 PERSONAL_TABLES = ("users", "app_settings")
 
 
 def _audit_filter(user: User) -> list:
     if user.role == "admin":
-        return [AuditLog.action != "ai_ask"]
+        return [AuditLog.action.notin_(("ai_ask", "ai_feedback", "ai_learned"))]
     return [AuditLog.action.notin_(PERSONAL_ACTIONS), AuditLog.table_name.notin_(PERSONAL_TABLES)]
 
 
