@@ -210,10 +210,72 @@ def _cert_row(c) -> dict:
             "link": f"/certificates?cert={c.id}"}
 
 
+# ---------------------------------------------------------------- ekip adı eşleştirme (v3.9.51)
+_ASCII = str.maketrans("şçğüöâî", "scguoai")
+
+
+def _team_key(text: str | None) -> str:
+    """'Money Talks', 'moneytalks', 'MONEYTALKS' → aynı anahtar (Türkçe harf, boşluk, -/_ farkı yok)."""
+    return "".join(ch for ch in fold(text or "").translate(_ASCII) if ch.isalnum())
+
+
+def match_teams(db: Session, text: str | None) -> tuple[list[str], list[str]]:
+    """Kullanıcının yazdığı ekip adı → (eşleşen ekip adları, eşleşme yoksa benzer ekip adları).
+    Önce tam eşleşme (harf/boşluk farkı yok sayılır), yoksa içinde geçen, o da yoksa en yakın adlar."""
+    import difflib
+    from app.db.models import Team
+    names = sorted({t.name for t in db.query(Team.name).filter(Team.type.in_(("SY", "UG"))).all() if t.name})
+    key = _team_key(text)
+    if not key:
+        return [], []
+    exact = [n for n in names if _team_key(n) == key]
+    if exact:
+        return exact, []
+    part = [n for n in names if key in _team_key(n) or (len(_team_key(n)) >= 4 and _team_key(n) in key)]
+    if part:
+        return part, []
+    keys = {_team_key(n): n for n in names}
+    close = difflib.get_close_matches(key, list(keys), n=5, cutoff=0.6)
+    return [], [keys[k] for k in close]
+
+
+def _cert_teams(db: Session, user: User, cert_ids: list[int]) -> dict[int, set[str]]:
+    """Sertifika → bağlı olduğu domainlerin SY ekipleri (Server ve Trusted bağlantılar)."""
+    from app.core.security import domain_scope_team_ids
+    from app.db.models import CertificateDomainMap, Domain, Team
+    out: dict[int, set[str]] = {}
+    if not cert_ids:
+        return out
+    q = (db.query(CertificateDomainMap.certificate_id, Team.name)
+         .join(Domain, Domain.id == CertificateDomainMap.domain_id)
+         .join(Team, Team.id == Domain.sy_team_id))
+    scope = domain_scope_team_ids(db, user)
+    if scope is not None:
+        q = q.filter(Domain.sy_team_id.in_(scope or {-1}))
+    ids = list(set(cert_ids))
+    for i in range(0, len(ids), 500):     # MSSQL parametre sınırı
+        for cid, name in q.filter(CertificateDomainMap.certificate_id.in_(ids[i:i + 500])).all():
+            out.setdefault(cid, set()).add(name)
+    return out
+
+
+def _no_team(text: str, similar: list[str]) -> dict:
+    return {"toplam": 0, "hata": f"'{text}' adında bir ekip bulunamadı.",
+            "benzer_ekipler": similar,
+            "ipucu": "Kullanıcıya benzer ekiplerden hangisini kastettiğini sor ya da en yakınıyla tekrar ara."}
+
+
 def tool_search_certificates(db: Session, user: User, metin: str | None = None,
-                             kalan_gun_en_fazla: int | None = None, suresi_dolmus: bool | None = None,
-                             pasifler_dahil: bool = False, tur: str | None = None) -> dict:
+                             kalan_gun_en_fazla: int | None = None, kalan_gun_en_az: int | None = None,
+                             suresi_dolmus: bool | None = None, pasifler_dahil: bool = False,
+                             tur: str | None = None, ekip: str | None = None, ortam: str | None = None,
+                             issuer: str | None = None, grupla: str | None = None) -> dict:
     from app.api.certificates import page_certificates
+    teams: list[str] = []
+    if ekip:
+        teams, similar = match_teams(db, ekip)
+        if not teams:
+            return _no_team(ekip, similar)
     page = page_certificates(page=0, size=1, all=True, q=metin or None,
                              is_active=None if pasifler_dahil else True,
                              f_name=None, f_ski=None, f_saniss=None, f_source=None,
@@ -222,15 +284,49 @@ def tool_search_certificates(db: Session, user: User, metin: str | None = None,
     certs = [r.cert for r in page.items]
     if tur:
         certs = [c for c in certs if (c.cert_type or "").lower() == tur.lower()]
+    if ortam:
+        certs = [c for c in certs if fold(c.environment or "") == fold(ortam)]
+    if issuer:
+        certs = [c for c in certs if fold(issuer) in fold(c.issuer or "")]
     if suresi_dolmus is True:
         certs = [c for c in certs if c.days_left is not None and c.days_left < 0]
     elif suresi_dolmus is False:
         certs = [c for c in certs if c.days_left is None or c.days_left >= 0]
+    # Gün aralığı: "en fazla N" tek başına verilirse süresi dolanlar dahil edilmez (0..N)
+    low = kalan_gun_en_az if kalan_gun_en_az is not None else (0 if kalan_gun_en_fazla is not None else None)
+    if low is not None:
+        certs = [c for c in certs if c.days_left is not None and c.days_left >= int(low)]
     if kalan_gun_en_fazla is not None:
-        certs = [c for c in certs if c.days_left is not None and 0 <= c.days_left <= kalan_gun_en_fazla]
+        certs = [c for c in certs if c.days_left is not None and c.days_left <= int(kalan_gun_en_fazla)]
+    by_team = _cert_teams(db, user, [c.id for c in certs])
+    if teams:
+        wanted = {_team_key(t) for t in teams}
+        certs = [c for c in certs if {_team_key(t) for t in by_team.get(c.id, ())} & wanted
+                 or _team_key(c.creator) in wanted]
     certs.sort(key=lambda c: (c.days_left is None, c.days_left if c.days_left is not None else 0))
-    return {"toplam": len(certs), "gosterilen": min(len(certs), MAX_LIST_ITEMS),
-            "sertifikalar": [_cert_row(c) for c in certs[:MAX_LIST_ITEMS]]}
+    out = {"toplam": len(certs)}
+    if teams:
+        out["ekip_eslesmesi"] = teams
+    if grupla:
+        counts: dict[str, int] = {}
+        for c in certs:
+            if grupla == "ekip":
+                keys = sorted(by_team.get(c.id) or ({c.creator} if c.creator else {"(ekipsiz)"}))
+            elif grupla == "ay":
+                keys = [c.valid_to.strftime("%Y-%m") if c.valid_to else "(tarihsiz)"]
+            else:
+                keys = [{"tur": c.cert_type, "issuer": c.issuer, "ortam": c.environment}.get(grupla) or "(boş)"]
+            for k in keys:
+                counts[k] = counts.get(k, 0) + 1
+        out["gruplar"] = [{"ad": k, "adet": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return out
+    rows = []
+    for c in certs[:MAX_LIST_ITEMS]:
+        row = _cert_row(c)
+        row["sy_ekipler"] = sorted(by_team.get(c.id, ()))
+        rows.append(row)
+    out.update({"gosterilen": len(rows), "sertifikalar": rows})
+    return out
 
 
 def tool_get_certificate(db: Session, user: User, id: int) -> dict:
@@ -262,15 +358,28 @@ def tool_get_certificate(db: Session, user: User, id: int) -> dict:
 def tool_search_domains(db: Session, user: User, metin: str | None = None,
                         durum: str | None = None, ekip: str | None = None) -> dict:
     from app.api.domains import page_domains
+    teams: list[str] = []
+    if ekip:
+        teams, similar = match_teams(db, ekip)
+        if not teams:
+            return _no_team(ekip, similar)
     page = page_domains(page=0, size=1, all=True, q=metin or None, status=durum or None,
-                        sy=ekip or None, sort="domain", dir="asc", f_domain=None, f_sy=None,
+                        sy=None, sort="domain", dir="asc", f_domain=None, f_sy=None,
                         f_ug=None, f_server=None, f_client=None, f_email=None, db=db, user=user)
+    items = page.items
+    if teams:
+        items = [d for d in items if d.sy_team and d.sy_team.name in teams]
     rows = [{"id": d.id, "domain": d.domain, "sy_ekip": d.sy_team.name if d.sy_team else None,
              "server_kalan_gun": d.server_days_left, "client_kalan_gun": d.client_days_left,
              "canli_dogrulama": d.live_check_status, "bekleyen_talep": d.pending_proposals,
-             "link": f"/domains?domain={d.id}"} for d in page.items]
-    return {"toplam": page.total, "durum_sayilari": page.counts,
-            "gosterilen": min(len(rows), MAX_LIST_ITEMS), "domainler": rows[:MAX_LIST_ITEMS]}
+             "link": f"/domains?domain={d.id}"} for d in items]
+    out = {"toplam": len(rows) if teams else page.total,
+           "gosterilen": min(len(rows), MAX_LIST_ITEMS), "domainler": rows[:MAX_LIST_ITEMS]}
+    if teams:
+        out["ekip_eslesmesi"] = teams
+    else:
+        out["durum_sayilari"] = page.counts
+    return out
 
 
 def tool_get_domain(db: Session, user: User, id: int) -> dict:
@@ -420,14 +529,23 @@ def tool_regression_run(db: Session, user: User, kosu: str | None = None) -> dic
 
 TOOLS = {
     "sertifika_ara": (tool_search_certificates, {
-        "description": "SSL sertifikalarını arar/süzer. Bitişe kalan güne göre en yakından sıralı döner. "
-                       "Varsayılan yalnız aktif sertifikalar.",
+        "description": "SSL sertifikalarını arar/süzer/sayar. Ekip (domain üzerinden SY ekibi ya da Oluşturan Ekip), "
+                       "tür, ortam, Issuer ve bitişe kalan gün aralığıyla birlikte süzülebilir. Bitişe en yakından "
+                       "sıralı döner, her satırda bağlı SY ekipleri vardır. Varsayılan yalnız aktif sertifikalar. "
+                       "'50 gün içinde bitecek' = kalan_gun_en_fazla 50; süresi dolanlar da istenirse kalan_gun_en_az "
+                       "eksi bir sayı (ör. -3650) ver.",
         "properties": {
-            "metin": {"type": "string", "description": "Ad, Subject, Issuer, Serial Number ya da SKI içinde geçen metin"},
-            "kalan_gun_en_fazla": {"type": "integer", "description": "Yalnız bitişine en fazla bu kadar gün kalanlar (süresi dolanlar hariç)"},
+            "metin": {"type": "string", "description": "Ad, Subject, Issuer, Serial Number ya da SKI içinde geçen metin (ekip adı DEĞİL)"},
+            "ekip": {"type": "string", "description": "SY ekip adı; büyük/küçük harf ve boşluk farkı önemli değil, kısmi ad olur"},
+            "kalan_gun_en_fazla": {"type": "integer", "description": "Bitişine en fazla bu kadar gün kalanlar"},
+            "kalan_gun_en_az": {"type": "integer", "description": "Bitişine en az bu kadar gün kalanlar (eksi = süresi dolmuş)"},
             "suresi_dolmus": {"type": "boolean", "description": "true: yalnız süresi dolmuşlar, false: dolmamışlar"},
             "pasifler_dahil": {"type": "boolean", "description": "Pasif sertifikalar da dahil edilsin mi"},
             "tur": {"type": "string", "enum": ["leaf", "intermediate", "root"]},
+            "ortam": {"type": "string", "enum": ["prod", "test"]},
+            "issuer": {"type": "string", "description": "Issuer içinde geçen metin, ör. DigiCert"},
+            "grupla": {"type": "string", "enum": ["ekip", "tur", "issuer", "ortam", "ay"],
+                       "description": "Liste yerine gruplara göre sayı döner (ay = bitiş ayı)"},
         }}),
     "sertifika_detay": (tool_get_certificate, {
         "description": "Bir sertifikanın tüm bilgileri: bağlı domainler, etkilenen uygulamalar, son uyarı mailleri.",
@@ -438,7 +556,7 @@ TOOLS = {
         "properties": {
             "metin": {"type": "string", "description": "Domain adı, sertifika sahibi ya da dış firma"},
             "durum": {"type": "string", "enum": ["valid", "expiring", "expired", "nocert"]},
-            "ekip": {"type": "string", "description": "SY ekip adı (tam ad)"},
+            "ekip": {"type": "string", "description": "SY ekip adı; büyük/küçük harf ve boşluk farkı önemli değil"},
         }}),
     "domain_detay": (tool_get_domain, {
         "description": "Bir domainin bilgileri, bağlı sertifikaları ve son Canlı Doğrulama sonucu (detayıyla).",
@@ -635,6 +753,9 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
              if full_access(cfg) else
              "Araçlar yalnız bu kullanıcının görmeye yetkili olduğu kayıtları döndürür."),
             "Araç 'hata' dönerse nedenini kullanıcıya aynen söyle.",
+            "Soruda ekip adı geçiyorsa sertifika_ara/domain_ara'nın 'ekip' alanını kullan (metin alanına ekip adı "
+            "yazma). Araç 'benzer_ekipler' dönerse kullanıcıya hangisini kastettiğini sor. 'Expire olacak' ya da "
+            "'bitecek' = bitişine 0 ya da daha fazla gün kalan; 'expire olmuş' = süresi dolmuş.",
             "Önce hazır araçları dene (sertifika_ara, domain_ara, degisiklik_talepleri …). Yetmezse "
             "veri_tablolari ile tabloları ve alanları öğren, veri_sorgula ile oku ya da say.",
             (GUIDE_PROMPT + " Cevabın sonunda kılavuz sayfasının bağlantısını aracın verdiği 'link' ile ver, "

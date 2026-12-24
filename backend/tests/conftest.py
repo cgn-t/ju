@@ -25,6 +25,9 @@ job_lock.GAPS_ENABLED = False
 # çalıştırılmadı" durumu varsayılan kabul edilir (mevcut testler eski davranışı görür).
 # Standart Ad testleri (test_standard_name.py) bunu açar.
 schema_state.override["standard_name"] = False
+# AI öğrenilenler tablosu (v3.9.51) create_all ile kurulmaz; varsayılan "betik çalıştırılmadı".
+# Tablolu testler (test_ai_learning.py) tabloyu kurup bunu açar.
+schema_state.override["ai_learned_items"] = False
 
 FIXTURES = Path(__file__).parent / "fixtures"
 

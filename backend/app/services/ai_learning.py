@@ -7,9 +7,14 @@ soru geldiğinde bunları AI'a talimat olarak ekler:
   - 👎 "düzeltme": kullanıcının "doğrusu ne olmalıydı" notu. Yönetici onaylayınca etkin olur.
   - Yönetici Ayarlar > AI Asistanı > Öğrendikleri'nden elle de kural ekleyebilir.
 
-Kayıtlar app_settings tablosunda tek satırda (ai_learned.items) JSON liste olarak durur — yeni tablo
-ya da kolon yok. Bu kategori Ayarlar API'sinin genel uçlarından okunup yazılamaz (DEFAULTS'ta yok),
-yalnız /api/ai/learned uçları yönetir; AI araçları app_settings'i hiç görmez.
+Saklama (sahibin kararı 24.12.2026: ayrı tablo):
+  - ai_learned_items tablosu varsa (db/degisiklikler/v3.9.51-ai-ogrenilenler.sql, Veritabanı
+    Değişiklikleri sayfasından çalıştırılır) her kayıt kendi satırındadır; iki pod aynı anda yazsa da
+    kayıp olmaz. Tablo pod açılışında KENDİLİĞİNDEN kurulmaz (Base.metadata'da değil, bkz. schema_state).
+  - Tablo yokken kayıtlar app_settings'te tek satırda (ai_learned.items) JSON liste olarak durur.
+    Tablo kurulunca bu satırdaki kayıtlar bir kez tabloya taşınır ve satır silinir.
+Kayıtlar Ayarlar API'sinin genel uçlarından okunup yazılamaz; yalnız /api/ai/learned uçları yönetir.
+AI araçları ne app_settings'i ne bu tabloyu görür.
 
 Geri bildirimde kullanıcının gönderdiği "iz" (trace) sunucunun imzaladığı soru + araç çağrılarıdır;
 istemci araç yolunu değiştiremez."""
@@ -24,6 +29,9 @@ import secrets
 import threading
 from datetime import datetime, timezone
 
+from sqlalchemy import (Column, DateTime, Integer, MetaData, Table, Unicode, UnicodeText, insert,
+                        select, delete as sa_delete, update as sa_update)
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -32,7 +40,9 @@ from app.db.models import AppSetting
 
 KEY = "ai_learned.items"
 CATEGORY = "ai_learned"
-MAX_ITEMS = 300
+MAX_ITEMS = 300            # app_settings'teki tek satır için
+MAX_TABLE_ITEMS = 5000     # ayrı tabloda
+TABLE_KEY = "ai_learned_items"   # schema_state anahtarı
 MAX_PROMPT_ITEMS = 3
 MIN_SCORE = 0.5
 MAX_NOTE = 1000
@@ -65,7 +75,69 @@ def _now() -> str:
 
 
 # ---------------------------------------------------------------- saklama
-def load(db: Session) -> list[dict]:
+# Base.metadata'da DEĞİL: create_all kurmasın, sahip betiği kendisi çalıştırsın (README: v3.9.38+).
+META = MetaData()
+TABLE = Table(
+    "ai_learned_items", META,
+    Column("id", Unicode(20), primary_key=True),
+    Column("kind", Unicode(20), nullable=False),          # yontem | duzeltme
+    Column("status", Unicode(20), nullable=False),        # aktif | bekliyor | kapali
+    Column("question", Unicode(500), nullable=False),
+    Column("note", Unicode(1000)),
+    Column("tools", UnicodeText),                         # JSON: [{"ad":..., "args":{...}}]
+    Column("answer", UnicodeText),                        # 👎 gelen cevabın metni
+    Column("created_by", Unicode(255)),
+    Column("created_at", DateTime, nullable=False),
+    Column("approved_by", Unicode(255)),
+    Column("likes", Integer, nullable=False, default=0),
+    Column("last_at", DateTime),
+)
+_FIELDS = {"tur": "kind", "durum": "status", "soru": "question", "not": "note", "ekleyen": "created_by",
+           "onaylayan": "approved_by", "begeni": "likes"}
+
+
+def table_ready() -> bool:
+    from app.services import schema_state
+    return schema_state.is_ready(TABLE_KEY)
+
+
+def _iso(v) -> str | None:
+    return v.strftime("%Y-%m-%dT%H:%M:%SZ") if isinstance(v, datetime) else v
+
+
+def _dt(v) -> datetime | None:
+    if not v:
+        return None
+    try:
+        return datetime.strptime(str(v), "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return None
+
+
+def _from_row(r) -> dict:
+    item = {"id": r.id, "tur": r.kind, "durum": r.status, "soru": r.question, "not": r.note or "",
+            "araclar": json.loads(r.tools) if r.tools else [], "ekleyen": r.created_by,
+            "zaman": _iso(r.created_at), "begeni": r.likes or 0}
+    if r.answer is not None:
+        item["cevap"] = r.answer
+    if r.approved_by:
+        item["onaylayan"] = r.approved_by
+    if r.last_at:
+        item["son"] = _iso(r.last_at)
+    return item
+
+
+def _to_row(item: dict) -> dict:
+    return {"id": item["id"], "kind": item.get("tur"), "status": item.get("durum"),
+            "question": (item.get("soru") or "")[:MAX_QUESTION], "note": item.get("not") or "",
+            "tools": json.dumps(item.get("araclar") or [], ensure_ascii=False),
+            "answer": item.get("cevap"), "created_by": item.get("ekleyen"),
+            "created_at": _dt(item.get("zaman")) or datetime.now(timezone.utc).replace(tzinfo=None),
+            "approved_by": item.get("onaylayan"), "likes": int(item.get("begeni") or 0),
+            "last_at": _dt(item.get("son"))}
+
+
+def _legacy(db: Session) -> list[dict]:
     row = db.get(AppSetting, KEY)
     if row is None or not row.value:
         return []
@@ -74,6 +146,74 @@ def load(db: Session) -> list[dict]:
     except ValueError:
         return []
     return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
+
+
+def _migrate(db: Session) -> None:
+    """Tablo kurulduktan sonra app_settings'teki eski kayıtları bir kez tabloya taşır."""
+    row = db.get(AppSetting, KEY)
+    if row is None:
+        return
+    have = {r[0] for r in db.execute(select(TABLE.c.id)).all()}
+    for item in _legacy(db):
+        if item.get("id") and item["id"] not in have:
+            db.execute(insert(TABLE).values(**_to_row(item)))
+    db.delete(row)
+    try:
+        db.commit()
+    except SQLAlchemyError:     # başka pod aynı anda taşıdı
+        db.rollback()
+
+
+def load(db: Session) -> list[dict]:
+    if table_ready():
+        _migrate(db)
+        return [_from_row(r) for r in db.execute(select(TABLE).order_by(TABLE.c.created_at)).all()]
+    return _legacy(db)
+
+
+def _insert(db: Session, items: list[dict], item: dict) -> None:
+    """Yeni kayıt. Tabloda tek satır eklenir; eski yerde liste baştan yazılır."""
+    if table_ready():
+        db.execute(insert(TABLE).values(**_to_row(item)))
+        n = db.execute(select(TABLE.c.id)).all()
+        if len(n) > MAX_TABLE_ITEMS:
+            _prune_table(db, len(n) - MAX_TABLE_ITEMS)
+        db.commit()
+        return
+    items.append(item)
+    _save(db, _trim(items))
+
+
+def _prune_table(db: Session, extra: int) -> None:
+    for status in ("kapali", "bekliyor", "aktif"):
+        if extra <= 0:
+            return
+        ids = [r[0] for r in db.execute(select(TABLE.c.id).where(TABLE.c.status == status)
+                                        .order_by(TABLE.c.created_at).limit(extra)).all()]
+        if ids:
+            db.execute(sa_delete(TABLE).where(TABLE.c.id.in_(ids)))
+            extra -= len(ids)
+
+
+def _store(db: Session, items: list[dict], item: dict) -> None:
+    """Var olan kaydı yazar."""
+    if table_ready():
+        values = _to_row(item)
+        values.pop("id")
+        values.pop("created_at")
+        db.execute(sa_update(TABLE).where(TABLE.c.id == item["id"]).values(**values))
+        db.commit()
+        return
+    _save(db, items)
+
+
+def _remove(db: Session, items: list[dict], item: dict) -> None:
+    if table_ready():
+        db.execute(sa_delete(TABLE).where(TABLE.c.id == item["id"]))
+        db.commit()
+        return
+    items.remove(item)
+    _save(db, items)
 
 
 def _save(db: Session, items: list[dict]) -> None:
@@ -198,13 +338,15 @@ def feedback(db: Session, username: str, full_name: str | None, trace: str, vote
                          and _same_question(i.get("soru"), question)), None)
             if item is None:
                 item = {"id": secrets.token_hex(6), "tur": "yontem", "soru": question, "araclar": calls,
-                        "not": "", "durum": "aktif", "ekleyen": who, "zaman": _now(), "begeni": 0}
-                items.append(item)
-            elif item.get("durum") != "kapali":
-                item["araclar"] = calls or item.get("araclar") or []
-            item["begeni"] = int(item.get("begeni") or 0) + 1
-            item["son"] = _now()
-            _save(db, _trim(items))
+                        "not": "", "durum": "aktif", "ekleyen": who, "zaman": _now(), "begeni": 1,
+                        "son": _now()}
+                _insert(db, items, item)
+            else:
+                if item.get("durum") != "kapali":
+                    item["araclar"] = calls or item.get("araclar") or []
+                item["begeni"] = int(item.get("begeni") or 0) + 1
+                item["son"] = _now()
+                _store(db, items, item)
             msg = ("Teşekkürler, bu yolu öğrendim." if item.get("durum") == "aktif"
                    else "Teşekkürler. Yönetici bu örneği kapattığı için kullanılmıyor.")
             return {"durum": item.get("durum"), "mesaj": msg, "id": item["id"]}
@@ -214,8 +356,7 @@ def feedback(db: Session, username: str, full_name: str | None, trace: str, vote
                 "araclar": [c for c in (data.get("c") or []) if c.get("ad")],
                 "cevap": (data.get("a") or "")[:MAX_ANSWER], "not": note, "durum": "bekliyor",
                 "ekleyen": who, "zaman": _now()}
-        items.append(item)
-        _save(db, _trim(items))
+        _insert(db, items, item)
         return {"durum": "bekliyor", "id": item["id"],
                 "mesaj": "Teşekkürler, yöneticinin onayına gönderildi." if note
                          else "Teşekkürler, yöneticiye iletildi."}
@@ -229,8 +370,7 @@ def add_manual(db: Session, who: str, question: str, note: str) -> dict:
         items = load(db)
         item = {"id": secrets.token_hex(6), "tur": "duzeltme", "soru": question, "araclar": [],
                 "not": note, "durum": "aktif", "ekleyen": who, "zaman": _now(), "onaylayan": who}
-        items.append(item)
-        _save(db, _trim(items))
+        _insert(db, items, item)
         return item
 
 
@@ -253,7 +393,7 @@ def update(db: Session, who: str, item_id: str, values: dict) -> dict:
             if status == "aktif" and item.get("durum") != "aktif":
                 item["onaylayan"] = who
             item["durum"] = status
-        _save(db, items)
+        _store(db, items, item)
         return item
 
 
@@ -263,6 +403,5 @@ def delete(db: Session, item_id: str) -> dict:
         item = next((i for i in items if i.get("id") == item_id), None)
         if item is None:
             raise LearnError("Kayıt bulunamadı.")
-        items.remove(item)
-        _save(db, items)
+        _remove(db, items, item)
         return item

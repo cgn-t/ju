@@ -144,3 +144,73 @@ def test_manual_rule_and_learning_switch(client, auth_headers, ai_on, monkeypatc
 def test_table_format_instruction_in_prompt(client, auth_headers, ai_on, monkeypatch):
     _, fake = _ask(client, auth_headers, monkeypatch, "Domainler?", [_text("x")])
     assert "Markdown tablosu" in fake.bodies[0]["messages"][0]["content"]
+
+
+# ---------------------------------------------------------------- ayrı tablo (v3.9.51, sahibin kararı)
+@pytest.fixture()
+def learn_table():
+    from app.db.session import engine
+    from app.services import schema_state
+    ai_learning.META.create_all(bind=engine)
+    schema_state.override["ai_learned_items"] = True
+    yield
+    schema_state.override["ai_learned_items"] = False
+    ai_learning.META.drop_all(bind=engine)
+
+
+def test_legacy_items_move_to_table_once(client, auth_headers, ai_on, monkeypatch):
+    # Betik çalıştırılmadan önce: kayıt app_settings'te
+    body, _ = _ask(client, auth_headers, monkeypatch, "Kaç leaf sertifika var?", [_text("3")])
+    client.post("/api/ai/feedback", headers=auth_headers, json={"trace": body["trace"], "vote": "up"})
+    from app.db.session import SessionLocal, engine
+    from app.services import schema_state
+    with SessionLocal() as db:
+        assert db.get(AppSetting, ai_learning.KEY) is not None
+    ai_learning.META.create_all(bind=engine)
+    schema_state.override["ai_learned_items"] = True
+    try:
+        items = client.get("/api/ai/learned", headers=auth_headers).json()["items"]
+        assert [i["soru"] for i in items] == ["Kaç leaf sertifika var?"] and items[0]["begeni"] == 1
+        with SessionLocal() as db:
+            assert db.get(AppSetting, ai_learning.KEY) is None            # eski satır silindi
+            assert db.execute(ai_learning.TABLE.select()).fetchall()       # tabloda
+        # Taşındıktan sonra da öğrenilen kullanılır
+        body, fake = _ask(client, auth_headers, monkeypatch, "Kaç tane leaf sertifika var?", [_text("3")])
+        assert body["learned_used"] == 1
+    finally:
+        schema_state.override["ai_learned_items"] = False
+        ai_learning.META.drop_all(bind=engine)
+
+
+def test_table_mode_full_flow(client, auth_headers, ai_on, learn_table, monkeypatch):
+    body, _ = _ask(client, auth_headers, monkeypatch, "Süresi dolmuş domainler hangileri?", [_text("Yok")])
+    client.post("/api/ai/feedback", headers=auth_headers, json={"trace": body["trace"], "vote": "up"})
+    client.post("/api/ai/feedback", headers=auth_headers, json={"trace": body["trace"], "vote": "up"})
+    r = client.post("/api/ai/feedback", headers=auth_headers, json={
+        "trace": body["trace"], "vote": "down", "note": "Manuel tarihlileri de say"})
+    assert r.json()["durum"] == "bekliyor"
+    items = client.get("/api/ai/learned", headers=auth_headers).json()["items"]
+    assert [i["durum"] for i in items] == ["bekliyor", "aktif"]
+    assert items[1]["begeni"] == 2 and items[0]["cevap"] == "Yok"
+    fix = items[0]["id"]
+    assert client.put(f"/api/ai/learned/{fix}", headers=auth_headers, json={"durum": "aktif"}).status_code == 200
+    _, fake = _ask(client, auth_headers, monkeypatch, "Süresi dolmuş domainleri listele", [_text("x")])
+    assert "DİKKAT: Manuel tarihlileri de say" in fake.bodies[0]["messages"][0]["content"]
+    assert client.delete(f"/api/ai/learned/{fix}", headers=auth_headers).status_code == 200
+    assert len(client.get("/api/ai/learned", headers=auth_headers).json()["items"]) == 1
+    from app.db.session import SessionLocal
+    with SessionLocal() as db:
+        assert db.get(AppSetting, ai_learning.KEY) is None   # tablo varken eski yere yazılmaz
+
+
+def test_db_changes_page_lists_script(client, auth_headers):
+    from app.services import schema_state
+    keys = [e["key"] for e in schema_state.EXPECTATIONS]
+    assert "ai_learned_items" in keys
+    from pathlib import Path
+    script = Path(__file__).resolve().parents[2] / "db/degisiklikler/v3.9.51-ai-ogrenilenler.sql"
+    sql = script.read_text()
+    assert "CREATE TABLE dbo.ai_learned_items" in sql and "IF OBJECT_ID" in sql
+    # Betikteki kolonlar uygulamanın beklediklerinin hepsini içerir
+    for col in ai_learning.TABLE.columns:
+        assert f"{col.name} " in sql, col.name
