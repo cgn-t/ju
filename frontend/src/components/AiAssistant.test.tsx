@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
@@ -81,6 +81,27 @@ describe('AiAssistant', () => {
     await userEvent.type(screen.getByLabelText('Doğrusu ne olmalıydı? (isteğe bağlı)'), 'Pasifleri sayma')
     await userEvent.click(screen.getByRole('button', { name: 'Yöneticiye gönder' }))
     await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ai/feedback', { trace: 'iz-1', vote: 'down', note: 'Pasifleri sayma' }))
+  })
+
+  it('cevaptaki ekibe tıklayınca ekip seçilir, sonraki sorular o ekiple gider', async () => {
+    apiGet.mockResolvedValue({ data: ON })
+    apiPost.mockResolvedValue({ data: {
+      answer: 'Bulamadım, şunu mu kastettiniz?\n- [MoneyTalks](#ekip=MoneyTalks)\n- [Ödeme Sistemleri](#ekip=%C3%96deme%20Sistemleri)',
+      tools_used: ['sertifika_ara'], tool_mode: true } })
+    renderPage(<AiAssistant />)
+    await userEvent.click(await screen.findByRole('button', { name: "Fil'a sor" }))
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Monytalk sertifikaları{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ödeme Sistemleri ekibini seç' }))
+    expect(screen.getByText('Ekip: Ödeme Sistemleri')).toBeTruthy()
+    await userEvent.click(screen.getByText('süresi dolmuş sertifikaları'))
+    await waitFor(() => expect(apiPost).toHaveBeenLastCalledWith('/ai/chat', expect.objectContaining({
+      team: 'Ödeme Sistemleri',
+      messages: expect.arrayContaining([{ role: 'user', content: 'Ödeme Sistemleri ekibinin süresi dolmuş sertifikaları' }]) })))
+    // Seçim kaldırılınca ekip gitmez
+    await userEvent.click(within(screen.getByTestId('ai-team-bar')).getByTestId('CancelIcon'))
+    expect(screen.queryByText('Ekip: Ödeme Sistemleri')).toBeNull()
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Genel?{Enter}')
+    await waitFor(() => expect(apiPost.mock.calls.at(-1)?.[1]).not.toHaveProperty('team'))
   })
 
   it('kılavuz cevabındaki wiki linki yeni sekmede açılır', async () => {

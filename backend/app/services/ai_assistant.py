@@ -259,9 +259,15 @@ def _cert_teams(db: Session, user: User, cert_ids: list[int]) -> dict[int, set[s
     return out
 
 
+def team_link(name: str) -> str:
+    """Panelde tıklanınca o ekibi seçen bağlantı (v3.9.51): [Ad](#ekip=Ad)."""
+    from urllib.parse import quote
+    return f"#ekip={quote(name)}"
+
+
 def _no_team(text: str, similar: list[str]) -> dict:
     return {"toplam": 0, "hata": f"'{text}' adında bir ekip bulunamadı.",
-            "benzer_ekipler": similar,
+            "benzer_ekipler": [{"ad": n, "link": team_link(n)} for n in similar],
             "ipucu": "Kullanıcıya benzer ekiplerden hangisini kastettiğini sor ya da en yakınıyla tekrar ara."}
 
 
@@ -327,6 +333,29 @@ def tool_search_certificates(db: Session, user: User, metin: str | None = None,
         rows.append(row)
     out.update({"gosterilen": len(rows), "sertifikalar": rows})
     return out
+
+
+def tool_list_teams(db: Session, user: User, metin: str | None = None) -> dict:
+    """SY ekipleri, domain ve (domain üzerinden bağlı) aktif sertifika sayılarıyla."""
+    from sqlalchemy import func
+    from app.core.security import domain_scope_team_ids
+    from app.db.models import Certificate, CertificateDomainMap, Domain, Team
+    q = db.query(Team).filter(Team.type == "SY")
+    scope = domain_scope_team_ids(db, user)
+    if scope is not None:
+        q = q.filter(Team.id.in_(scope or {-1}))
+    teams = q.all()
+    if metin:
+        key = _team_key(metin)
+        teams = [t for t in teams if key in _team_key(t.name)]
+    doms = dict(db.query(Domain.sy_team_id, func.count(Domain.id)).group_by(Domain.sy_team_id).all())
+    certs = dict(db.query(Domain.sy_team_id, func.count(func.distinct(CertificateDomainMap.certificate_id)))
+                 .join(CertificateDomainMap, CertificateDomainMap.domain_id == Domain.id)
+                 .join(Certificate, Certificate.id == CertificateDomainMap.certificate_id)
+                 .filter(Certificate.is_active.is_(True)).group_by(Domain.sy_team_id).all())
+    rows = sorted(({"ad": t.name, "domain_sayisi": doms.get(t.id, 0), "aktif_sertifika": certs.get(t.id, 0),
+                    "link": team_link(t.name)} for t in teams), key=lambda r: (-r["domain_sayisi"], r["ad"]))
+    return {"toplam": len(rows), "ekipler": rows[:100]}
 
 
 def tool_get_certificate(db: Session, user: User, id: int) -> dict:
@@ -567,6 +596,9 @@ TOOLS = {
             "durum": {"type": "string", "enum": ["pending", "approved", "applied", "rejected", "cancelled", "all"]},
             "metin": {"type": "string", "description": "Domain, sertifika ya da uygulama adı"},
         }}),
+    "ekip_listesi": (tool_list_teams, {
+        "description": "SY ekiplerinin listesi: domain ve aktif sertifika sayıları, her ekip için seçme bağlantısı.",
+        "properties": {"metin": {"type": "string", "description": "Ekip adında geçen metin (boşsa hepsi)"}}}),
     "genel_durum": (tool_dashboard, {
         "description": "Anasayfa özeti: domain/sertifika sayıları, ekip bazında domain sayısı, yaklaşan bitişler.",
         "properties": {}}),
@@ -732,7 +764,7 @@ def _wiki_digest(db: Session) -> str:
 
 
 def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
-                  db: Session | None = None) -> str:
+                  db: Session | None = None, team: str | None = None) -> str:
     name = cfg.get("assistant_name") or "Jumbo AI"
     lines = [
         f"Sen {name}'sın: bankanın 'Jumbo Sertifika Takip' uygulamasının yardımcısısın.",
@@ -756,6 +788,8 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
             "Soruda ekip adı geçiyorsa sertifika_ara/domain_ara'nın 'ekip' alanını kullan (metin alanına ekip adı "
             "yazma). Araç 'benzer_ekipler' dönerse kullanıcıya hangisini kastettiğini sor. 'Expire olacak' ya da "
             "'bitecek' = bitişine 0 ya da daha fazla gün kalan; 'expire olmuş' = süresi dolmuş.",
+            "Ekip adı yazdığında onu her zaman aracın verdiği 'link' ile, yoksa [Ekip Adı](#ekip=Ekip%20Adı) "
+            "biçiminde bağlantı yap; kullanıcı tıklayınca o ekibi seçer. 'benzer_ekipler' önerirken de bağlantı kullan.",
             "Önce hazır araçları dene (sertifika_ara, domain_ara, degisiklik_talepleri …). Yetmezse "
             "veri_tablolari ile tabloları ve alanları öğren, veri_sorgula ile oku ya da say.",
             (GUIDE_PROMPT + " Cevabın sonunda kılavuz sayfasının bağlantısını aracın verdiği 'link' ile ver, "
@@ -776,6 +810,9 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
                          "--- KULLANIM KILAVUZU ---\n" + digest + "--- KILAVUZ SONU ---")
         else:
             lines.append(NO_GUIDE_PROMPT)
+    if team:
+        lines.append(f"Kullanıcı panelde '{team}' ekibini seçti. Soruda başka bir ekip ya da 'tüm ekipler' "
+                     f"denmedikçe soru bu ekiple ilgilidir: araçlarda ekip='{team}' kullan ve cevapta ekibi belirt.")
     if page:
         lines.append(f"Kullanıcı şu an bu ekranda: {page[:200]}")
         if page.startswith("/regression") and user.role == "admin":
@@ -795,7 +832,8 @@ def _clean_history(messages: list[dict]) -> list[dict]:
     return out
 
 
-def ask(db: Session, user: User, messages: list[dict], page: str | None = None) -> dict:
+def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
+        team: str | None = None) -> dict:
     """→ {"answer": str, "tools_used": [str], "tool_mode": bool, "learned_used": int, "trace": str}
     trace: sunucunun imzaladığı soru + araç yolu; 👍/👎 geri bildirimde geri gelir (ai_learning)."""
     cfg = get_category(db, "ai", mask_secrets=False)
@@ -810,9 +848,12 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None) 
     with_tools = bool(cfg.get("use_tools", True))
     question = history[-1]["content"]
     learned = ai_learning.similar(db, question) if cfg.get("learn_enabled", True) else []
+    if team:   # yalnız var olan bir ekip (panelden gelen ad uydurma olmasın)
+        found, _ = match_teams(db, team)
+        team = found[0] if found else None
 
     def _system(tools_on: bool) -> dict:
-        text = system_prompt(cfg, user, page, tools_on, db)
+        text = system_prompt(cfg, user, page, tools_on, db, team)
         block = ai_learning.prompt_block(learned if tools_on else
                                          [i for i in learned if i.get("tur") == "duzeltme"])
         return {"role": "system", "content": text + ("\n" + block if block else "")}

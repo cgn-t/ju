@@ -1,5 +1,6 @@
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import CloseIcon from '@mui/icons-material/Close'
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import KeyboardDoubleArrowLeftIcon from '@mui/icons-material/KeyboardDoubleArrowLeft'
 import KeyboardDoubleArrowRightIcon from '@mui/icons-material/KeyboardDoubleArrowRight'
@@ -11,7 +12,7 @@ import ThumbDownIcon from '@mui/icons-material/ThumbDown'
 import ThumbUpIcon from '@mui/icons-material/ThumbUp'
 import SendIcon from '@mui/icons-material/Send'
 import {
-  Box, Button, ButtonBase, CircularProgress, Drawer, IconButton, Menu, MenuItem, Stack,
+  Box, Button, ButtonBase, Chip, CircularProgress, Drawer, IconButton, Menu, MenuItem, Stack,
   TextField, ThemeProvider, Tooltip, Typography, createTheme, type Theme,
 } from '@mui/material'
 import { useMutation } from '@tanstack/react-query'
@@ -21,7 +22,7 @@ import { api, apiErrorMessage } from '../api/client'
 import { useAiStatus } from '../hooks/useAiStatus'
 import { AI_ASK_EVENT } from '../utils/aiAsk'
 import AiLauncher from './AiLauncher'
-import { AiText } from './AiMarkdown'
+import { AiActions, AiText } from './AiMarkdown'
 import JumboAiIcon from './JumboAiIcon'
 import { BRAND_DARK } from '../theme'
 
@@ -37,6 +38,7 @@ type AiAnswer = { answer: string; tools_used: string[]; tool_mode: boolean; lear
 
 const STORE_KEY = 'jumbo.ai.chat'
 const BIG_KEY = 'jumbo.ai.big'
+const TEAM_KEY = 'jumbo.ai.team'   // panelde seçilen ekip (v3.9.51)
 const PANEL_W = 880          // normal genişlik: değişiklik talebi penceresiyle aynı (v3.9.23)
 const PANEL_W_WIDE = 1200    // "Genişlet"
 
@@ -45,7 +47,7 @@ const SOURCE_LABELS: Record<string, string> = {
   sertifika_ara: 'SSL Sertifikaları', sertifika_detay: 'SSL Sertifikaları',
   domain_ara: 'Domainler', domain_detay: 'Domainler', degisiklik_talepleri: 'Değişiklik Talepleri',
   genel_durum: 'Anasayfa', kayit_gecmisi: 'Audit Log', uyum_ihlalleri: 'Uyum',
-  kilavuz_ara: 'Kullanım Kılavuzu', kilavuz_oku: 'Kullanım Kılavuzu',
+  ekip_listesi: 'Ekipler', kilavuz_ara: 'Kullanım Kılavuzu', kilavuz_oku: 'Kullanım Kılavuzu',
   regresyon_testleri: 'Regresyon Testi', regresyon_sonucu: 'Regresyon Testi',
   veri_tablolari: 'Jumbo veritabanı', veri_sorgula: 'Jumbo veritabanı',
 }
@@ -81,6 +83,21 @@ export default function AiAssistant() {
   const [open, setOpen] = useState(false)
   const [wide, setWide] = useState(readBig)
   const [messages, setMessages] = useState<ChatMessage[]>(readStored)
+  const [team, setTeamState] = useState<string | null>(() => {
+    try {
+      return sessionStorage.getItem(TEAM_KEY)
+    } catch {
+      return null
+    }
+  })
+  const setTeam = (t: string | null) => {
+    setTeamState(t)
+    try {
+      if (t) sessionStorage.setItem(TEAM_KEY, t)
+      else sessionStorage.removeItem(TEAM_KEY)
+    } catch { /* yalnız bellekte */ }
+    if (t) inputRef.current?.focus()
+  }
   const [input, setInput] = useState('')
   const [tipsAnchor, setTipsAnchor] = useState<HTMLElement | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -112,6 +129,7 @@ export default function AiAssistant() {
     mutationFn: async (history: ChatMessage[]) => (await api.post<AiAnswer>('/ai/chat', {
       messages: history.filter((m) => !m.error).map(({ role, content }) => ({ role, content })),
       page: location.pathname + location.search,
+      ...(team ? { team } : {}),
     })).data,
     onSuccess: (d) => setMessages((ms) => [...ms, {
       role: 'assistant', content: d.answer, trace: d.trace,
@@ -191,7 +209,7 @@ export default function AiAssistant() {
               <Tooltip title="Yeni sohbet">
                 <span>
                   <IconButton size="small" aria-label="Yeni sohbet" disabled={!messages.length || ask.isPending}
-                              onClick={() => setMessages([])}>
+                              onClick={() => { setMessages([]); setTeam(null) }}>
                     <RestartAltIcon fontSize="small" />
                   </IconButton>
                 </span>
@@ -210,6 +228,7 @@ export default function AiAssistant() {
             </Box>
           </Box>
 
+          <AiActions.Provider value={{ selectTeam: setTeam, team }}>
           {/* Konuşma */}
           <Box sx={{ flexGrow: 1, overflowY: 'auto', px: 2.5, py: 2, bgcolor: 'background.default' }}>
             {!messages.length && (
@@ -320,8 +339,25 @@ export default function AiAssistant() {
             </Stack>
           </Box>
 
+          </AiActions.Provider>
           {/* Yazma alanı */}
           <Box sx={{ px: 2, pt: 1.5, pb: 1, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+            {team && (
+              <Box sx={{ mb: 1 }} data-testid="ai-team-bar">
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.75 }}>
+                  <Chip size="small" color="primary" icon={<GroupsOutlinedIcon />} label={`Ekip: ${team}`}
+                        onDelete={() => setTeam(null)} sx={{ fontWeight: 600 }} />
+                  <Typography variant="caption" color="text.secondary">Sorular bu ekip için cevaplanır</Typography>
+                </Box>
+                <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                  {[`${team} ekibinin 30 gün içinde bitecek sertifikaları`, `${team} ekibinin süresi dolmuş sertifikaları`,
+                    `${team} ekibinin domainleri`, `${team} ekibinin onay bekleyen değişiklik talepleri`].map((q) => (
+                    <Chip key={q} size="small" variant="outlined" label={q.replace(`${team} ekibinin `, '')}
+                          onClick={() => send(q)} disabled={ask.isPending} />
+                  ))}
+                </Box>
+              </Box>
+            )}
             <Box sx={{ display: 'flex', alignItems: 'flex-end', gap: 0.5, border: 1, borderColor: 'divider',
                        borderRadius: 3, px: 1, py: 0.5, '&:focus-within': { borderColor: 'primary.main' } }}>
               {suggestions.length > 0 && messages.length > 0 && (

@@ -8,7 +8,8 @@ import {
   Box, IconButton, Link as MuiLink, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, TableSortLabel, Tooltip, Typography, alpha, useTheme,
 } from '@mui/material'
-import { useMemo, useState, type ReactNode } from 'react'
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
+import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, CartesianGrid, LabelList, ResponsiveContainer, XAxis, YAxis } from 'recharts'
 import { MONO_FONT } from '../theme'
@@ -18,6 +19,39 @@ import { exportSheet } from '../utils/exportSheet'
 // özellikle TABLO gerçek bileşenlere çevrilir: sıralanabilir başlık, sabit başlık satırı, sayılar
 // sağa yaslı, "Kalan Gün" ve durum/Evet-Hayır hücreleri renkli etiket, Excel'e kopyala/indir ve
 // sayım tablolarında tek tıkla çubuk grafik. Ek kütüphane yok (Recharts ve Excel zaten projede).
+
+// ---------------------------------------------------------------- ekip bağlantısı (v3.9.51)
+// AI ekip adlarını [Ad](#ekip=Ad) yazar; panelde tıklanınca o ekip seçilir ve sonraki sorular onunla ilgili olur.
+export const AiActions = createContext<{ selectTeam?: (name: string) => void; team?: string | null }>({})
+export const TEAM_HREF = '#ekip='
+
+export function teamFromHref(href: string): string | null {
+  if (!href.startsWith(TEAM_HREF)) return null
+  try {
+    return decodeURIComponent(href.slice(TEAM_HREF.length)).trim() || null
+  } catch {
+    return href.slice(TEAM_HREF.length).trim() || null
+  }
+}
+
+function TeamLink({ name, label }: { name: string; label: string }) {
+  const { selectTeam, team } = useContext(AiActions)
+  const theme = useTheme()
+  const active = team === name
+  if (!selectTeam) return <b>{label}</b>
+  return (
+    <Tooltip title={active ? 'Seçili ekip' : 'Bu ekibi seç: sonraki sorular bu ekip için'}>
+      <Box component="button" type="button" aria-label={`${name} ekibini seç`} onClick={() => selectTeam(name)}
+           sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.4, px: 0.75, py: '1px', mx: '1px', font: 'inherit',
+                 fontWeight: 600, fontSize: '0.95em', cursor: 'pointer', borderRadius: 10, verticalAlign: 'baseline',
+                 border: 1, borderColor: alpha(theme.palette.primary.main, 0.45), color: 'primary.main',
+                 bgcolor: active ? alpha(theme.palette.primary.main, 0.16) : alpha(theme.palette.primary.main, 0.05),
+                 '&:hover': { bgcolor: alpha(theme.palette.primary.main, 0.14) } }}>
+        <GroupsOutlinedIcon sx={{ fontSize: '1.05em' }} />{label}
+      </Box>
+    </Tooltip>
+  )
+}
 
 // ---------------------------------------------------------------- satır içi
 // **kalın**, *eğik*, `kod` ve [metin](/yol) bağlantıları (iç yollar sayfayı açar, dış adresler yeni sekmede)
@@ -31,7 +65,10 @@ export function inline(text: string): ReactNode[] {
     const key = `${m.index}`
     if (m[1]) {
       const href = m[2]
-      out.push(href.startsWith('/')
+      const team = teamFromHref(href)
+      if (team) {
+        out.push(<TeamLink key={key} name={team} label={m[1]} />)
+      } else out.push(href.startsWith('/')
         ? <MuiLink key={key} component={Link} to={href}>{m[1]}</MuiLink>
         : <MuiLink key={key} href={href} target="_blank" rel="noreferrer">{m[1]}</MuiLink>)
     } else if (m[3]) {

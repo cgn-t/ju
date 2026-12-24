@@ -90,7 +90,8 @@ def test_more_filters_and_grouping(data):
 def test_unknown_team_suggests_similar(data):
     db, admin, _ = data
     res = _run(db, admin, "sertifika_ara", ekip="Monytalk")
-    assert res["toplam"] == 0 and "MoneyTalks" in res["benzer_ekipler"]
+    assert res["toplam"] == 0
+    assert {"ad": "MoneyTalks", "link": "#ekip=MoneyTalks"} in res["benzer_ekipler"]
     assert "bulunamadı" in res["hata"]
     assert "Ödeme Sistemleri" in _run(db, admin, "domain_ara", ekip="odeme sistemlerı")["ekip_eslesmesi"]
 
@@ -111,5 +112,34 @@ def test_prompt_tells_ai_to_use_team_field(client, auth_headers, monkeypatch):
         assert {"ekip", "kalan_gun_en_az", "ortam", "issuer", "grupla"} <= set(spec["function"]["parameters"]["properties"])
         tool_result = json.loads(fake.bodies[1]["messages"][-1]["content"])
         assert tool_result["toplam"] >= 3 and tool_result["ekip_eslesmesi"] == ["MoneyTalks"]
+    finally:
+        client.put("/api/settings/ai", headers=auth_headers, json={"enabled": False})
+
+
+def test_team_list_tool_with_links(data):
+    db, admin, _ = data
+    res = _run(db, admin, "ekip_listesi", metin="money")
+    row = next(r for r in res["ekipler"] if r["ad"] == "MoneyTalks")
+    assert row["link"] == "#ekip=MoneyTalks" and row["domain_sayisi"] == 5 and row["aktif_sertifika"] == 5
+    od = _run(db, admin, "ekip_listesi")["ekipler"]
+    assert any(r["link"] == "#ekip=%C3%96deme%20Sistemleri" for r in od)
+
+
+def test_selected_team_goes_to_prompt(client, auth_headers, data, monkeypatch):
+    client.put("/api/settings/ai", headers=auth_headers, json={
+        "enabled": True, "api_url": "https://ai.firma.local/v1", "model": "m", "daily_limit": 0})
+    try:
+        fake = FakeAi([_text("a"), _text("b")])
+        monkeypatch.setattr(ai_assistant, "_post", fake)
+        r = client.post("/api/ai/chat", headers=auth_headers, json={
+            "messages": [{"role": "user", "content": "Süresi dolmuş sertifikaları?"}], "team": "moneytalks"})
+        assert r.status_code == 200, r.text
+        system = fake.bodies[0]["messages"][0]["content"]
+        assert "'MoneyTalks' ekibini seçti" in system and "ekip='MoneyTalks'" in system
+        assert "#ekip=" in system   # ekip adlarını bağlantı yapma talimatı
+        # Olmayan ekip adı sistem mesajına girmez
+        client.post("/api/ai/chat", headers=auth_headers, json={
+            "messages": [{"role": "user", "content": "x"}], "team": "Uydurma Ekip'; DROP"})
+        assert "ekibini seçti" not in fake.bodies[1]["messages"][0]["content"]
     finally:
         client.put("/api/settings/ai", headers=auth_headers, json={"enabled": False})
