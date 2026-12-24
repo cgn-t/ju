@@ -38,7 +38,7 @@ import DownloadIcon from '@mui/icons-material/Download'
 import EditIcon from '@mui/icons-material/Edit'
 import DriveFileRenameOutlineIcon from '@mui/icons-material/DriveFileRenameOutline'
 import {
-  Box, Button, Chip, Dialog, DialogContent, FormControlLabel, IconButton, MenuItem, Skeleton, Stack,
+  Alert, Box, Button, Chip, Dialog, DialogContent, FormControlLabel, IconButton, MenuItem, Skeleton, Stack,
   Switch, TextField, Tooltip, Typography, useMediaQuery, useTheme,
 } from '@mui/material'
 import { YesNoValue } from './YesNoKit'
@@ -54,6 +54,9 @@ import { useFeatures } from '../hooks/useFeatures'
 import { useAuth } from '../auth/AuthContext'
 import { CertificateImpactTab, CertificateMailsTab } from './CertificateExtraTabs'
 import CertificatePicker, { type PickerCert } from './CertificatePicker'
+import AiAskButton from './AiAskButton'
+import { useAiStatus } from '../hooks/useAiStatus'
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome'
 import CertificateLinksTab from './CertificateLinksTab'
 import ConfirmSaveDialog from './ConfirmSaveDialog'
 import { EditFooter, FormSection } from './FormKit'
@@ -86,6 +89,7 @@ export default function CertificateDetailDrawer({ certId, onClose, onSelectCert 
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { canEdit, isAdmin } = useAuth()
+  const aiOn = !!useAiStatus().data?.enabled
   const features = useFeatures()
   const [editing, setEditing] = useState(false)
   const [tab, setTab] = useState<'summary' | 'chain' | 'links' | 'technical' | 'revocation' | 'corporate' | 'mails' | 'impact'>('summary')
@@ -232,6 +236,7 @@ export default function CertificateDetailDrawer({ certId, onClose, onSelectCert 
 
   return (
     <Dialog open={certId !== null} onClose={onClose} fullScreen={fullScreen} maxWidth={isError && !cert ? 'xs' : 'lg'} fullWidth
+            disableEnforceFocus   // AI paneli (v3.9.52) pencere açıkken de yazılabilsin
             slotProps={{ paper: { sx: DIALOG_PAPER_SX } }}>
       {isError && !cert ? (
         <RecordUnavailable kind="certificate" error={error} onClose={onClose} onRetry={() => refetch()} />
@@ -253,6 +258,12 @@ export default function CertificateDetailDrawer({ certId, onClose, onSelectCert 
                   <IconButton size="small" onClick={() => navigate('/cert-map')}><AccountTreeIcon fontSize="small" /></IconButton>
                 </Tooltip>
               </>
+            )}
+            actions={cert.is_active && (
+              <AiAskButton label="Yenileme etkisi" sx={{ bgcolor: 'background.paper' }}
+                           question={`${certLabel(cert)} sertifikasını yenilersem ne etkilenir? Kim ne yapmalı?`}
+                           hint="Bu sertifika yenilenirse etkilenen domainleri, sunucuları, ekipleri ve yapılacakları AI çıkarsın"
+                           focus={{ tur: 'yenileme', id: cert.id, label: `${certLabel(cert)} · Yenileme etkisi` }} />
             )}
             meta={<>
               <StatusPill tone={daysTone(cert.days_left)} label={daysLeftLabel(cert.days_left)} />
@@ -509,7 +520,20 @@ export default function CertificateDetailDrawer({ certId, onClose, onSelectCert 
             )}
 
             {tab === 'mails' && <CertificateMailsTab certId={cert.id} />}
-            {tab === 'impact' && <CertificateImpactTab certId={cert.id} onOpenDomain={openDomain} />}
+            {tab === 'impact' && (
+              <Stack spacing={2}>
+                {cert.is_active && aiOn && (
+                  <Alert severity="info" icon={<AutoAwesomeIcon fontSize="small" />}
+                         action={<AiAskButton label="Yenileme etkisi" color="inherit"
+                                              question={`${certLabel(cert)} sertifikasını yenilersem ne etkilenir? Kim ne yapmalı?`}
+                                              focus={{ tur: 'yenileme', id: cert.id, label: `${certLabel(cert)} · Yenileme etkisi` }} />}>
+                    Yenilemeden önce: AI bu listeden sunucuları, LB/WAF/SSL Pinning ayarlarını, Trusted olarak ekleyen
+                    ekipleri ve sırasıyla yapılacakları çıkarır.
+                  </Alert>
+                )}
+                <CertificateImpactTab certId={cert.id} onOpenDomain={openDomain} />
+              </Stack>
+            )}
 
             {tab === 'corporate' && (
               editing ? (

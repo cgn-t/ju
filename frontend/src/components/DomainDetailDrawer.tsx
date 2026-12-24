@@ -55,6 +55,7 @@ import CertificateDetailDrawer from './CertificateDetailDrawer'
 import CertificatePicker, { type PickerCert } from './CertificatePicker'
 import DomainEditPanel from './DomainEditPanel'
 import LiveExtraChecks from './LiveExtraChecks'
+import AiAskButton from './AiAskButton'
 import {
   CARD_SX, CERT_TYPE_FULL, ChainArrow, ChainCertCard, DetailHeader, DetailTabs, DIALOG_BODY_SX, DIALOG_PAPER_SX, dnPart,
   envLabel, fmtDate, GRID3, GRID4, hostMatches, IconBadge, InfoCard, keyText, MetaItem, PropList, REVOCATION, Section,
@@ -90,6 +91,25 @@ function liveStatus(d: Pick<Domain, 'live_check_status' | 'live_check_detail'>) 
     } catch { /* bozuk detay: genel etikete düş */ }
   }
   return LIVE_STATUS[d.live_check_status ?? '']
+}
+
+// "Neden?" düğmesi (v3.9.52): kırmızı/sarı durumda ya da son kontrolde bir uyarı varsa görünür
+function liveNeedsWhy(d: Pick<Domain, 'live_check_status' | 'live_check_detail'>): boolean {
+  const s = liveStatus(d)
+  if (s && (s.color === 'error' || s.color === 'warning')) return true
+  try {
+    const det = d.live_check_detail ? JSON.parse(d.live_check_detail) : {}
+    return !!(det.chain_warning || det.name_warning || det.date_note || det.multi_ip?.status === 'different'
+              || det.caa?.status === 'not_allowed' || det.dns?.status === 'missing')
+  } catch {
+    return false
+  }
+}
+
+function whyQuestion(d: Pick<Domain, 'domain' | 'live_check_status' | 'live_check_detail'>): string {
+  const s = liveStatus(d)
+  const label = s ? s.label.split(' — ')[0] : 'uyarı'
+  return `${d.domain} için Canlı Doğrulama "${label}" diyor. Neden? Ne yapmalıyım?`
 }
 
 export default function DomainDetailDrawer({ domainId, onClose }: Props) {
@@ -253,6 +273,7 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
 
   return (
     <Dialog open={domainId !== null} onClose={onClose} fullScreen={fullScreen} maxWidth={isError && !domain ? 'xs' : 'lg'} fullWidth
+            disableEnforceFocus   // AI paneli (v3.9.52) pencere açıkken de yazılabilsin
             slotProps={{ paper: { sx: DIALOG_PAPER_SX } }}>
       {isError && !domain ? (
         <RecordUnavailable kind="domain" error={error} onClose={onClose} onRetry={() => refetch()} />
@@ -271,6 +292,11 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
             </>}
             actions={
               <Stack direction="row" spacing={1}>
+                {liveNeedsWhy(domain) && (
+                  <AiAskButton label="Neden?" question={whyQuestion(domain)} sx={{ bgcolor: 'background.paper' }}
+                               hint="Canlı Doğrulama uyarısını AI sade dille açıklasın ve ne yapılacağını söylesin"
+                               focus={{ tur: 'canli', id: domain.id, label: `${domain.domain} · Canlı Doğrulama` }} />
+                )}
                 {editable && !editing && (
                   <Button variant="outlined" size="small" startIcon={<EditIcon />}
                           onClick={() => { setTab('internal'); setEditing(true) }} sx={{ bgcolor: 'background.paper' }}>
@@ -524,6 +550,11 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
                   {domain.live_check_at ? `Son kontrol: ${new Date(domain.live_check_at).toLocaleString('tr-TR')}` : 'Sunucuya bağlanıp sunulan sertifikayı envanterle karşılaştırır.'}
                 </Typography>
               </Box>
+              {liveNeedsWhy(domain) && (
+                <AiAskButton label="Neden? AI'a sor" question={whyQuestion(domain)}
+                             hint="Uyarıyı AI sade dille açıklasın ve ne yapılacağını söylesin"
+                             focus={{ tur: 'canli', id: domain.id, label: `${domain.domain} · Canlı Doğrulama` }} />
+              )}
               <Button variant="contained" disableElevation startIcon={<WifiTetheringIcon />}
                       disabled={liveCheck.isPending} onClick={() => liveCheck.mutate()}>
                 {liveCheck.isPending ? 'Kontrol ediliyor…' : 'Şimdi Doğrula'}

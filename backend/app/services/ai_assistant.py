@@ -29,7 +29,7 @@ from app.core.security import page_visible
 from app.core.textmatch import fold
 from app.core.timeutil import ISTANBUL
 from app.db.models import User
-from app.services import ai_data, ai_learning, wiki
+from app.services import ai_data, ai_explain, ai_learning, wiki
 from app.services.settings_service import get_category
 
 logger = logging.getLogger(__name__)
@@ -556,6 +556,58 @@ def tool_regression_run(db: Session, user: User, kosu: str | None = None) -> dic
     return regression.ai_run_report(db, kosu)
 
 
+# ---------------------------------------------------------------- "Neden?" ve "Yenileme etkisi" (v3.9.52)
+def _find_domain_id(db: Session, user: User, metin: str | None) -> int | dict:
+    from app.api.domains import page_domains
+    page = page_domains(page=0, size=5, all=False, q=metin or None, status=None, sy=None, sort="domain",
+                        dir="asc", f_domain=None, f_sy=None, f_ug=None, f_server=None, f_client=None,
+                        f_email=None, db=db, user=user)
+    items = page.items
+    exact = [d for d in items if fold(d.domain) == fold(metin or "")]
+    if exact or len(items) == 1:
+        return (exact or items)[0].id
+    if not items:
+        return {"hata": f"'{metin}' adında bir domain bulunamadı."}
+    return {"hata": "Birden çok domain eşleşti; hangisi?",
+            "adaylar": [{"id": d.id, "domain": d.domain, "link": f"/domains?domain={d.id}"} for d in items]}
+
+
+def tool_live_check_analysis(db: Session, user: User, id: int | None = None, domain: str | None = None) -> dict:
+    from app.api.domains import get_domain
+    from app.db.models import Domain
+    if id is None:
+        found = _find_domain_id(db, user, domain)
+        if isinstance(found, dict):
+            return found
+        id = found
+    d = _call(get_domain, int(id), db=db, user=user)     # yetki: domain detayını görebilen
+    if isinstance(d, dict):
+        return d
+    return ai_explain.live_check_analysis(db, db.get(Domain, int(id)))
+
+
+def tool_renewal_impact(db: Session, user: User, id: int) -> dict:
+    from app.api.certificates import get_certificate
+    from app.core.security import domain_scope_team_ids
+    from app.db.models import Certificate
+    c = _call(get_certificate, int(id), db=db, user=user)
+    if isinstance(c, dict):
+        return c
+    scope = domain_scope_team_ids(db, user)
+    return ai_explain.renewal_impact(db, db.get(Certificate, int(id)),
+                                     lambda dom: scope is None or dom.sy_team_id in scope)
+
+
+def tool_chain_findings(db: Session, user: User, id: int) -> dict:
+    from app.db.models import Certificate
+    if user.role != "admin":
+        return {"hata": "Zincir Kontrolü yalnız yöneticilere açık"}
+    cert = db.get(Certificate, int(id))
+    if cert is None:
+        return {"hata": "Sertifika bulunamadı"}
+    return ai_explain.chain_findings(db, cert)
+
+
 TOOLS = {
     "sertifika_ara": (tool_search_certificates, {
         "description": "SSL sertifikalarını arar/süzer/sayar. Ekip (domain üzerinden SY ekibi ya da Oluşturan Ekip), "
@@ -599,6 +651,22 @@ TOOLS = {
     "ekip_listesi": (tool_list_teams, {
         "description": "SY ekiplerinin listesi: domain ve aktif sertifika sayıları, her ekip için seçme bağlantısı.",
         "properties": {"metin": {"type": "string", "description": "Ekip adında geçen metin (boşsa hepsi)"}}}),
+    "canli_dogrulama_analizi": (tool_live_check_analysis, {
+        "description": "Bir domainin son Canlı Doğrulama sonucunu açıklar: durum, sunulan ve bağlı sertifikalar, "
+                       "her uyarı için ne olduğu, olası nedeni ve yapılacak iş ('bulgular'). 'Neden eşleşmiyor', "
+                       "'zincir uyarısı ne demek', 'neden ulaşılamıyor' sorularında kullan.",
+        "properties": {"id": {"type": "integer", "description": "Domain id"},
+                       "domain": {"type": "string", "description": "id bilinmiyorsa domain adı"}}}),
+    "yenileme_etkisi": (tool_renewal_impact, {
+        "description": "Bir sertifika yenilenirse ne etkilenir: bağlı domainler (Server/Trusted), güncellenecek "
+                       "sunucular, LB/WAF/SSL Pinning, uygulamalar, Trusted olarak ekleyen ekipler, alt "
+                       "sertifikalar, açık talepler ve sıralı 'yapilacaklar' listesi.",
+        "properties": {"id": {"type": "integer", "description": "Sertifika id (bilinmiyorsa önce sertifika_ara)"}},
+        "required": ["id"]}),
+    "zincir_kontrolu": (tool_chain_findings, {
+        "description": "Yönetici: Zincir Kontrolü'nün bir sertifika için bulduğu farklar (tür, üst sertifika, "
+                       "SKI, AKI) ve ne anlama geldikleri.",
+        "properties": {"id": {"type": "integer", "description": "Sertifika id"}}, "required": ["id"]}),
     "genel_durum": (tool_dashboard, {
         "description": "Anasayfa özeti: domain/sertifika sayıları, ekip bazında domain sayısı, yaklaşan bitişler.",
         "properties": {}}),
@@ -658,6 +726,7 @@ TOOLS = {
 }
 
 REGRESSION_TOOLS = ("regresyon_testleri", "regresyon_sonucu")
+ADMIN_TOOLS = ("zincir_kontrolu",)
 REGRESSION_PROMPT = (
     "Kullanıcı şu an Jumbo'nun Regresyon Testi sayfasında, sürüm öncesi test yapıyor. "
     "Bir senaryonun adımı sorulursa Kullanım Kılavuzu'na da bakarak adım adım, kısa anlat; hangi ekranda "
@@ -676,7 +745,7 @@ def _available(name: str, user: User, cfg: dict) -> bool:
     Audit Log yalnız yönetici; tablo okuma yalnız her şeyi gören roller (ekip kapsamı uygulanamaz).
     Kılavuz araçları yalnız Ayarlar'da kurum wiki'si tanımlıysa sunulur. Regresyon araçları her
     durumda yalnız yöneticiye (Regresyon Testi sayfası gibi)."""
-    if name in REGRESSION_TOOLS:
+    if name in REGRESSION_TOOLS or name in ADMIN_TOOLS:
         return user.role == "admin"
     if name in ("kilavuz_ara", "kilavuz_oku"):
         return wiki.is_configured(cfg)
@@ -712,6 +781,7 @@ def run_tool(db: Session, user: User, name: str, raw_args: str | dict | None,
     if not _available(name, user, cfg):
         msg = ("Kayıt geçmişini yalnız yöneticiler görebilir" if name == "kayit_gecmisi"
                else "Regresyon testlerini yalnız yöneticiler görebilir" if name in REGRESSION_TOOLS
+               else "Zincir Kontrolü yalnız yöneticilere açık" if name in ADMIN_TOOLS
                else "Bu araç bu kullanıcıya kapalı")
         return json.dumps({"hata": msg}, ensure_ascii=False)
     try:
@@ -822,6 +892,61 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------- odak: panel bir kayıtla açıldı (v3.9.52)
+FOCUS_CHARS = 14_000
+LIVE_PROMPT = (
+    "Kullanıcı aşağıdaki domainin Canlı Doğrulama sonucunu ve uyarılarını soruyor ('Neden?'). Cevabı yalnız bu "
+    "veriye dayandır, veride olmayan bir neden uydurma. Biçim: önce 'Kısaca:' ile başlayan tek cümle. Sonra "
+    "'### Neden?' başlığı altında her kırmızı/sarı bulguyu sertifika uzmanı olmayan birinin anlayacağı sade "
+    "dille açıkla (gerekirse bir benzetme kullan). Sonra '### Ne yapmalı?' başlığı altında numaralı adımlar yaz; "
+    "bulguların 'yapilacak' alanına dayan, sunucu, sertifika ve ekran adlarını açıkça ver. Bilgi seviyesindeki "
+    "bulguları en sonda bir-iki satır not olarak ekle. Sorun yoksa bunu söyle ve kısa tut.")
+IMPACT_PROMPT = (
+    "Kullanıcı aşağıdaki sertifikayı yenilerse neyin etkileneceğini soruyor. Cevabı yalnız bu veriye dayandır. "
+    "Biçim: önce 'Kısaca:' ile başlayan tek cümle (kaç domain, kaç uygulama, hangi ekipler, bitişe kaç gün "
+    "kaldı). Sonra '### Etkilenenler' başlığı altında tablo: Domain | Bağlantı | SY Ekip | Güncellenecek "
+    "Sunucular | LB | WAF | SSL Pinning (ayrıntısı kapalı domainlerde '—'). Uygulama varsa altında ayrı kısa "
+    "tablo: Uygulama | İlişki | Ekip. Sonra '### Yapılacaklar' başlığı altında 'yapilacaklar' sırasıyla "
+    "numaralı liste; her adımda işi kimin yapacağını (ekip) belirt. Sonra '### Kime haber verilmeli' altında "
+    "Server ve Trusted ekipleri ekip bağlantısıyla yaz. Alt sertifikası olan bir Intermediate/Root ise ya da "
+    "SSL Pinning varsa bunu '> ' ile başlayan uyarı satırında vurgula.")
+CHAIN_PROMPT = (
+    "Kullanıcı (yönetici) Zincir Kontrolü'nün aşağıdaki sertifika için bulduğu farkları soruyor. Her farkın ne "
+    "demek olduğunu, neden oluşmuş olabileceğini ve 'Düzelt'e basmanın neyi değiştireceğini sade dille anlat. "
+    "Biçim: 'Kısaca:' cümlesi, '### Neden?' ve '### Ne yapmalı?' başlıkları.")
+FOCUS_KINDS = {"canli": "domain", "yenileme": "sertifika", "zincir": "sertifika"}
+
+
+def focus_context(db: Session, user: User, cfg: dict, focus) -> tuple[str | None, str | None]:
+    """Panel 'Neden?' / 'Yenileme etkisi' düğmesiyle açıldıysa: (sistem mesajına eklenecek metin, araç adı).
+    Veri, soranın yetkisiyle (tam erişimde Genel İzleyici gözüyle) okunur; okunamazsa hata metni eklenir."""
+    if not isinstance(focus, dict) or focus.get("tur") not in FOCUS_KINDS:
+        return None, None
+    try:
+        rid = int(focus.get("id"))
+    except (TypeError, ValueError):
+        return None, None
+    kind = focus["tur"]
+    reader = _reader(user, cfg)
+    name, prompt = {"canli": ("canli_dogrulama_analizi", LIVE_PROMPT),
+                    "yenileme": ("yenileme_etkisi", IMPACT_PROMPT),
+                    "zincir": ("zincir_kontrolu", CHAIN_PROMPT)}[kind]
+    if not _available(name, user, cfg) and name in ADMIN_TOOLS:
+        return "Bu kayıt için açıklama yalnız yöneticilere açık; kullanıcıya bunu söyle.", None
+    try:
+        data = TOOLS[name][0](db, reader, id=rid)
+    except HTTPException as exc:
+        data = {"hata": exc.detail}
+    except Exception as exc:   # açıklama verisi okunamasa da soru cevaplansın
+        logger.exception("AI odak verisi okunamadı: %s %s", kind, rid)
+        db.rollback()
+        data = {"hata": f"Kayıt okunamadı: {type(exc).__name__}"}
+    text = json.dumps(data, ensure_ascii=False, default=str)
+    if len(text) > FOCUS_CHARS:
+        text = text[:FOCUS_CHARS] + " …(kısaltıldı)"
+    return f"{prompt}\n--- KAYIT VERİSİ ({name}) ---\n{text}\n--- KAYIT VERİSİ SONU ---", name
+
+
 def _clean_history(messages: list[dict]) -> list[dict]:
     out = []
     for m in messages[-MAX_HISTORY:]:
@@ -833,7 +958,7 @@ def _clean_history(messages: list[dict]) -> list[dict]:
 
 
 def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
-        team: str | None = None) -> dict:
+        team: str | None = None, focus: dict | None = None) -> dict:
     """→ {"answer": str, "tools_used": [str], "tool_mode": bool, "learned_used": int, "trace": str}
     trace: sunucunun imzaladığı soru + araç yolu; 👍/👎 geri bildirimde geri gelir (ai_learning)."""
     cfg = get_category(db, "ai", mask_secrets=False)
@@ -852,14 +977,18 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
         found, _ = match_teams(db, team)
         team = found[0] if found else None
 
+    focus_text, focus_tool = focus_context(db, user, cfg, focus)
+
     def _system(tools_on: bool) -> dict:
         text = system_prompt(cfg, user, page, tools_on, db, team)
+        if focus_text:
+            text += "\n" + focus_text
         block = ai_learning.prompt_block(learned if tools_on else
                                          [i for i in learned if i.get("tur") == "duzeltme"])
         return {"role": "system", "content": text + ("\n" + block if block else "")}
 
     convo = [_system(with_tools)] + history
-    used: list[str] = []
+    used: list[str] = [focus_tool] if focus_tool else []
     calls_made: list[dict] = []
 
     def _done(answer: str) -> dict:
@@ -875,7 +1004,7 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
             data = _post(cfg, body)
         except _HttpError as exc:
             # Servis tool calling'i desteklemiyorsa bir kez araçsız dene (genel sohbet)
-            if with_tools and exc.status in (400, 422) and not used:
+            if with_tools and exc.status in (400, 422) and not calls_made:
                 logger.warning("AI servisi araçlı isteği reddetti, araçsız deneniyor: %s", exc.text[:200])
                 with_tools = False
                 convo[0] = _system(False)

@@ -44,6 +44,27 @@ describe('AiAssistant', () => {
       messages: [{ role: 'user', content: 'Senaryo MAIL-A1 nasıl yapılır?' }], page: '/regression' })
   })
 
+  it('Neden? konusu: kayıt her soruda gider, Yeni sohbet konuyu kaldırır (v3.9.52)', async () => {
+    apiGet.mockResolvedValue({ data: ON })
+    apiPost.mockResolvedValue({ data: { answer: 'Kısaca: ara sertifika eksik.', tools_used: ['canli_dogrulama_analizi'], tool_mode: true } })
+    renderPage(<AiAssistant />, { url: '/domains?domain=5' })
+    await screen.findByRole('button', { name: "Fil'a sor" })
+    act(() => askAi('web.firma.local için Canlı Doğrulama uyarı veriyor. Neden?',
+                    { tur: 'canli', id: 5, label: 'web.firma.local · Canlı Doğrulama' }))
+    expect(await screen.findByText('Kısaca: ara sertifika eksik.')).toBeTruthy()
+    expect(screen.getByText('Konu: web.firma.local · Canlı Doğrulama')).toBeTruthy()
+    expect(screen.getByText('Baktığı yerler: Canlı Doğrulama')).toBeTruthy()
+    expect(apiPost).toHaveBeenLastCalledWith('/ai/chat', expect.objectContaining({ focus: { tur: 'canli', id: 5 } }))
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Hangi sunucu?{Enter}')
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2))
+    expect(apiPost).toHaveBeenLastCalledWith('/ai/chat', expect.objectContaining({ focus: { tur: 'canli', id: 5 } }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yeni sohbet' }))
+    expect(screen.queryByTestId('ai-focus-bar')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Onay bekleyen değişiklik talepleri neler?' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(3))
+    expect(apiPost.mock.calls[2][1]).not.toHaveProperty('focus')
+  })
+
   it('soruyu gönderir, cevaptaki kayıt bağlantısını gösterir', async () => {
     apiGet.mockResolvedValue({ data: ON })
     apiPost.mockResolvedValue({ data: {

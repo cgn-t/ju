@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useSnackbar } from 'notistack'
 import { api, apiErrorMessage } from '../api/client'
 import type { ChainCheckFinding } from '../api/types'
+import AiAskButton from './AiAskButton'
 
 const KIND_LABEL: Record<ChainCheckFinding['kind'], string> = {
   type: 'Type',
@@ -39,7 +40,7 @@ export default function ChainCheckDialog({ open, onClose }: { open: boolean; onC
   const findings = data ?? []
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
+    <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth disableEnforceFocus>
       <DialogTitle>Zincir Kontrolü</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
@@ -61,6 +62,7 @@ export default function ChainCheckDialog({ open, onClose }: { open: boolean; onC
                   <TableCell>Alan</TableCell>
                   <TableCell>Şu an</TableCell>
                   <TableCell>Olması gereken</TableCell>
+                  <TableCell padding="none" />
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -70,6 +72,12 @@ export default function ChainCheckDialog({ open, onClose }: { open: boolean; onC
                     <TableCell>{KIND_LABEL[f.kind]}</TableCell>
                     <TableCell>{f.current}</TableCell>
                     <TableCell><b>{f.expected}</b></TableCell>
+                    <TableCell padding="none">
+                      <AiAskButton icon label={`${f.name ?? f.certificate_id} farkını AI açıklasın`}
+                                   hint="Neden? Bu farkın ne demek olduğunu AI açıklasın"
+                                   question={`${f.name ?? `#${f.certificate_id}`}: Zincir Kontrolü ${KIND_LABEL[f.kind]} alanında fark buldu (şu an: ${f.current}, olması gereken: ${f.expected}). Bu ne demek, Düzelt'e basmalı mıyım?`}
+                                   focus={{ tur: 'zincir', id: f.certificate_id, label: `${f.name ?? `#${f.certificate_id}`} · Zincir Kontrolü` }} />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

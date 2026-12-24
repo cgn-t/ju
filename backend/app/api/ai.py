@@ -48,10 +48,11 @@ def ai_chat(request: Request, body: dict = Body(...), db: Session = Depends(get_
         raise HTTPException(status_code=400, detail="messages listesi gerekli")
     page = body.get("page") if isinstance(body.get("page"), str) else None
     team = str(body.get("team"))[:100] if isinstance(body.get("team"), str) and body.get("team").strip() else None
+    focus = body.get("focus") if isinstance(body.get("focus"), dict) else None
     question = next((str(m.get("content") or "") for m in reversed(messages)
                      if isinstance(m, dict) and m.get("role") == "user"), "")
     try:
-        result = ai_assistant.ask(db, user, [m for m in messages if isinstance(m, dict)], page, team)
+        result = ai_assistant.ask(db, user, [m for m in messages if isinstance(m, dict)], page, team, focus)
     except ai_assistant.AiError as exc:
         log_standalone(user.username, "ai_ask", "ai", None,
                        {"question": question[:500], "success": False, "error": str(exc)[:300]}, request)
@@ -59,7 +60,8 @@ def ai_chat(request: Request, body: dict = Body(...), db: Session = Depends(get_
     log_standalone(user.username, "ai_ask", "ai", None,
                    {"question": question[:500], "success": True,
                     "tools": sorted(set(result["tools_used"])),
-                    "learned": result.get("learned_used") or 0, **({"team": team} if team else {})}, request)
+                    "learned": result.get("learned_used") or 0, **({"team": team} if team else {}),
+                    **({"focus": f"{focus.get('tur')}:{focus.get('id')}"} if focus else {})}, request)
     return result
 
 

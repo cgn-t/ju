@@ -1,6 +1,7 @@
 import ChevronRightIcon from '@mui/icons-material/ChevronRight'
 import CloseIcon from '@mui/icons-material/Close'
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
+import HelpOutlineIcon from '@mui/icons-material/HelpOutlineOutlined'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
 import KeyboardDoubleArrowLeftIcon from '@mui/icons-material/KeyboardDoubleArrowLeft'
 import KeyboardDoubleArrowRightIcon from '@mui/icons-material/KeyboardDoubleArrowRight'
@@ -20,7 +21,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { api, apiErrorMessage } from '../api/client'
 import { useAiStatus } from '../hooks/useAiStatus'
-import { AI_ASK_EVENT } from '../utils/aiAsk'
+import { AI_ASK_EVENT, type AiAskDetail, type AiFocus } from '../utils/aiAsk'
 import AiLauncher from './AiLauncher'
 import { AiActions, AiText } from './AiMarkdown'
 import JumboAiIcon from './JumboAiIcon'
@@ -39,6 +40,7 @@ type AiAnswer = { answer: string; tools_used: string[]; tool_mode: boolean; lear
 const STORE_KEY = 'jumbo.ai.chat'
 const BIG_KEY = 'jumbo.ai.big'
 const TEAM_KEY = 'jumbo.ai.team'   // panelde seçilen ekip (v3.9.51)
+const FOCUS_KEY = 'jumbo.ai.focus' // "Neden?" / "Yenileme etkisi" ile açılan kayıt (v3.9.52)
 const PANEL_W = 880          // normal genişlik: değişiklik talebi penceresiyle aynı (v3.9.23)
 const PANEL_W_WIDE = 1200    // "Genişlet"
 
@@ -47,7 +49,8 @@ const SOURCE_LABELS: Record<string, string> = {
   sertifika_ara: 'SSL Sertifikaları', sertifika_detay: 'SSL Sertifikaları',
   domain_ara: 'Domainler', domain_detay: 'Domainler', degisiklik_talepleri: 'Değişiklik Talepleri',
   genel_durum: 'Anasayfa', kayit_gecmisi: 'Audit Log', uyum_ihlalleri: 'Uyum',
-  ekip_listesi: 'Ekipler', kilavuz_ara: 'Kullanım Kılavuzu', kilavuz_oku: 'Kullanım Kılavuzu',
+  ekip_listesi: 'Ekipler', canli_dogrulama_analizi: 'Canlı Doğrulama', yenileme_etkisi: 'Yenileme etkisi',
+  zincir_kontrolu: 'Zincir Kontrolü', kilavuz_ara: 'Kullanım Kılavuzu', kilavuz_oku: 'Kullanım Kılavuzu',
   regresyon_testleri: 'Regresyon Testi', regresyon_sonucu: 'Regresyon Testi',
   veri_tablolari: 'Jumbo veritabanı', veri_sorgula: 'Jumbo veritabanı',
 }
@@ -98,6 +101,26 @@ export default function AiAssistant() {
     } catch { /* yalnız bellekte */ }
     if (t) inputRef.current?.focus()
   }
+  // Konu (v3.9.52): sohbet bir kayıt için açıldıysa her soruda o kaydın verisi AI'a hazır gider
+  const [focus, setFocusState] = useState<AiFocus | null>(() => {
+    try {
+      const raw = sessionStorage.getItem(FOCUS_KEY)
+      return raw ? JSON.parse(raw) : null
+    } catch {
+      return null
+    }
+  })
+  const setFocus = (f: AiFocus | null) => {
+    setFocusState(f)
+    try {
+      if (f) sessionStorage.setItem(FOCUS_KEY, JSON.stringify(f))
+      else sessionStorage.removeItem(FOCUS_KEY)
+    } catch { /* yalnız bellekte */ }
+  }
+  // Kayıt penceresinin (Domain/Sertifika Detay) içinden açılınca panel pencerenin üstünde durur;
+  // sayfa değişince (cevaptaki bir bağlantıya tıklanınca) normal yerine döner.
+  const [onTop, setOnTop] = useState(false)
+  useEffect(() => setOnTop(false), [location.pathname, location.search])
   const [input, setInput] = useState('')
   const [tipsAnchor, setTipsAnchor] = useState<HTMLElement | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -126,10 +149,11 @@ export default function AiAssistant() {
   })
 
   const ask = useMutation({
-    mutationFn: async (history: ChatMessage[]) => (await api.post<AiAnswer>('/ai/chat', {
+    mutationFn: async ({ history, about }: { history: ChatMessage[]; about: AiFocus | null }) => (await api.post<AiAnswer>('/ai/chat', {
       messages: history.filter((m) => !m.error).map(({ role, content }) => ({ role, content })),
       page: location.pathname + location.search,
       ...(team ? { team } : {}),
+      ...(about ? { focus: { tur: about.tur, id: about.id } } : {}),
     })).data,
     onSuccess: (d) => setMessages((ms) => [...ms, {
       role: 'assistant', content: d.answer, trace: d.trace,
@@ -144,12 +168,16 @@ export default function AiAssistant() {
   askRef.current = ask
   useEffect(() => {
     const onAsk = (e: Event) => {
-      const q = String((e as CustomEvent<string>).detail ?? '').trim()
+      const detail = (e as CustomEvent<AiAskDetail | string>).detail
+      const d: AiAskDetail = typeof detail === 'string' ? { question: detail } : (detail ?? { question: '' })
+      const q = String(d.question ?? '').trim()
       if (!q || askRef.current.isPending) return
       const next = [{ role: 'user' as const, content: q }]
       setMessages(next)
+      setFocus(d.focus ?? null)
+      setOnTop(!!d.focus)
       setOpen(true)
-      askRef.current.mutate(next)
+      askRef.current.mutate({ history: next, about: d.focus ?? null })
     }
     window.addEventListener(AI_ASK_EVENT, onAsk)
     return () => window.removeEventListener(AI_ASK_EVENT, onAsk)
@@ -180,7 +208,7 @@ export default function AiAssistant() {
     const next = [...messages, { role: 'user' as const, content: q }]
     setMessages(next)
     setInput('')
-    ask.mutate(next)
+    ask.mutate({ history: next, about: focus })
   }
   const copy = (text: string) => {
     try {
@@ -197,6 +225,7 @@ export default function AiAssistant() {
                 boxShadow: '-12px 0 32px rgba(0,0,0,0.18)',
                 transition: 'width 180ms ease',
               } } }}
+              sx={onTop ? { zIndex: (t) => t.zIndex.modal + 1 } : undefined}
               onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}>
         <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
           {/* Başlık — diğer yan pencerelerle aynı düzen */}
@@ -209,7 +238,7 @@ export default function AiAssistant() {
               <Tooltip title="Yeni sohbet">
                 <span>
                   <IconButton size="small" aria-label="Yeni sohbet" disabled={!messages.length || ask.isPending}
-                              onClick={() => { setMessages([]); setTeam(null) }}>
+                              onClick={() => { setMessages([]); setTeam(null); setFocus(null) }}>
                     <RestartAltIcon fontSize="small" />
                   </IconButton>
                 </span>
@@ -342,6 +371,14 @@ export default function AiAssistant() {
           </AiActions.Provider>
           {/* Yazma alanı */}
           <Box sx={{ px: 2, pt: 1.5, pb: 1, borderTop: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
+            {focus && (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }} data-testid="ai-focus-bar">
+                <Chip size="small" color="primary" variant="outlined" icon={<HelpOutlineIcon />}
+                      label={`Konu: ${focus.label}`} onDelete={() => setFocus(null)}
+                      sx={{ fontWeight: 600, maxWidth: '70%' }} />
+                <Typography variant="caption" color="text.secondary">Sorular bu kayıt için cevaplanır</Typography>
+              </Box>
+            )}
             {team && (
               <Box sx={{ mb: 1 }} data-testid="ai-team-bar">
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.75 }}>

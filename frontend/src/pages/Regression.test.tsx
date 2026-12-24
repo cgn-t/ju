@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
 import { renderPage } from '../test/render'
-import { AI_ASK_EVENT } from '../utils/aiAsk'
+import { AI_ASK_EVENT, type AiAskDetail } from '../utils/aiAsk'
 import Regression from './Regression'
 
 vi.mock('../api/client', async (importOriginal) => ({
@@ -66,7 +66,7 @@ describe('Regression', () => {
   it('AI menüsü senaryoyu AI paneline gönderir', async () => {
     mockGet()
     const seen: string[] = []
-    const onAsk = (e: Event) => seen.push((e as CustomEvent<string>).detail)
+    const onAsk = (e: Event) => seen.push((e as CustomEvent<AiAskDetail>).detail.question)
     window.addEventListener(AI_ASK_EVENT, onAsk)
     renderPage(<Regression />, { url: '/regression' })
     await userEvent.click(await screen.findByRole('button', { name: 'MAIL-A2 için AI yardımı' }))
