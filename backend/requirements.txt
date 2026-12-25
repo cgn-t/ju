@@ -18,3 +18,4 @@ slixmpp>=1.8         # Jabber/XMPP bildirim kanalı (on-prem ejabberd/Openfire/C
 openpyxl>=3.1         # Domain toplu içe/dışa aktarım: .xlsx okuma (CSV yerine, Excel uyumu)
 dnspython>=2.6         # Canlı doğrulama: CNAME ve CAA kayıtları
 pyOpenSSL>=24.0        # Canlı doğrulama: OCSP Stapling (Python ssl modülü status_request desteklemez)
+oracledb>=2.0          # Oracle'dan veri çekme (v3.9.47): thin mod, Instant Client gerekmez

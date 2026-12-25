@@ -204,7 +204,9 @@ def test_falls_back_without_tools(client, auth_headers, ai_on, monkeypatch):
     r = client.post("/api/ai/chat", headers=auth_headers,
                     json={"messages": [{"role": "user", "content": "CSR nedir?"}]})
     assert r.status_code == 200, r.text
-    assert r.json() == {"answer": "genel cevap", "tools_used": [], "tool_mode": False}
+    body = r.json()
+    assert {k: body[k] for k in ("answer", "tools_used", "tool_mode")} == {
+        "answer": "genel cevap", "tools_used": [], "tool_mode": False}
     assert "tools" not in fake.bodies[1]
 
 

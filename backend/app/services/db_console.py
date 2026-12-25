@@ -155,7 +155,8 @@ def history(db: Session, limit: int = 50) -> list[dict]:
             d = json.loads(r.details or "{}")
         except ValueError:
             d = {}
-        out.append({"id": r.id, "at": r.created_at, "by": r.username, "dry_run": r.action == ACTION_TRY,
+        out.append({"id": r.id, "at": r.created_at, "by": r.username, "dry_run": r.action != ACTION_RUN,
+                    "target": d.get("target") or "jumbo",
                     "title": d.get("title") or "", "sql": d.get("sql") or "", "ok": bool(d.get("ok")),
                     "error": d.get("error"), "ms": d.get("ms"), "rowcounts": d.get("rowcounts") or []})
     return out

@@ -44,8 +44,10 @@ ACTION_CATEGORY: dict[str, str] = {
     "job_summary": "system", "test": "system", "live_check_run": "system",
     "notify_run": "system", "revocation_run": "system", "revocation_check": "system",
     "scan": "system", "duplicate_detected": "system", "notify": "system", "ai_ask": "system",
+    "ai_feedback": "system", "ai_learned": "system",
     "regression_start": "system", "regression_mark": "system", "regression_end": "system",
     "regression_auto": "system", "db_console_run": "system", "db_console_try": "system",
+    "db_console_oracle": "system",
 }
 # Tabloya göre güvenlik sayılan değişiklikler (kullanıcı/rol/ayar)
 _SECURITY_TABLES = ("users", "user_teams", "teams", "app_settings")

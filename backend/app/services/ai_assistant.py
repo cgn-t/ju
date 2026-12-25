@@ -29,7 +29,7 @@ from app.core.security import page_visible
 from app.core.textmatch import fold
 from app.core.timeutil import ISTANBUL
 from app.db.models import User
-from app.services import ai_data, wiki
+from app.services import ai_data, ai_explain, ai_learning, wiki
 from app.services.settings_service import get_category
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,16 @@ GUIDE_PROMPT = ("Jumbo'nun nasıl kullanılacağı sorulursa (bir iş nerede, na
                 "cevabı oradaki bilgiye dayandır.")
 NO_GUIDE_PROMPT = ("Jumbo için bir kullanım kılavuzu tanımlı değil. Bir işin Jumbo'da nasıl yapılacağı "
                    "sorulursa ekran adlarını tahmin etme; emin değilsen bilmediğini söyle.")
+
+
+# Cevap görünümü (v3.9.51): panel Markdown tablolarını sıralanabilir, renkli tabloya çevirir.
+TABLE_PROMPT = (
+    "Biçim: 3 ya da daha fazla kaydı listelerken Markdown tablosu kullan (başlık satırı + | --- | ayıracı). "
+    "İlk sütunda kaydın adını aracın 'link'i ile bağlantı olarak ver. Bitişe kalan gün sütununun başlığı "
+    "'Kalan Gün', bitiş tarihi sütununun başlığı 'ValidTo' olsun (YYYY-MM-DD); evet/hayır değerlerini "
+    "'Evet'/'Hayır' yaz. Sayım/dağılım sorularında (ekip başına, duruma göre …) iki sütunlu tablo ver: ad ve "
+    "sayı. Tablodan önce bir cümlelik özet yaz; tablo 40 satırdan uzunsa toplamı söyleyip ilk 40'ı göster. "
+    "Önemli bir uyarıyı '> ' ile başlayan satırda ver.")
 
 
 class AiError(Exception):
@@ -200,10 +210,78 @@ def _cert_row(c) -> dict:
             "link": f"/certificates?cert={c.id}"}
 
 
+# ---------------------------------------------------------------- ekip adı eşleştirme (v3.9.51)
+_ASCII = str.maketrans("şçğüöâî", "scguoai")
+
+
+def _team_key(text: str | None) -> str:
+    """'Money Talks', 'moneytalks', 'MONEYTALKS' → aynı anahtar (Türkçe harf, boşluk, -/_ farkı yok)."""
+    return "".join(ch for ch in fold(text or "").translate(_ASCII) if ch.isalnum())
+
+
+def match_teams(db: Session, text: str | None) -> tuple[list[str], list[str]]:
+    """Kullanıcının yazdığı ekip adı → (eşleşen ekip adları, eşleşme yoksa benzer ekip adları).
+    Önce tam eşleşme (harf/boşluk farkı yok sayılır), yoksa içinde geçen, o da yoksa en yakın adlar."""
+    import difflib
+    from app.db.models import Team
+    names = sorted({t.name for t in db.query(Team.name).filter(Team.type.in_(("SY", "UG"))).all() if t.name})
+    key = _team_key(text)
+    if not key:
+        return [], []
+    exact = [n for n in names if _team_key(n) == key]
+    if exact:
+        return exact, []
+    part = [n for n in names if key in _team_key(n) or (len(_team_key(n)) >= 4 and _team_key(n) in key)]
+    if part:
+        return part, []
+    keys = {_team_key(n): n for n in names}
+    close = difflib.get_close_matches(key, list(keys), n=5, cutoff=0.6)
+    return [], [keys[k] for k in close]
+
+
+def _cert_teams(db: Session, user: User, cert_ids: list[int]) -> dict[int, set[str]]:
+    """Sertifika → bağlı olduğu domainlerin SY ekipleri (Server ve Trusted bağlantılar)."""
+    from app.core.security import domain_scope_team_ids
+    from app.db.models import CertificateDomainMap, Domain, Team
+    out: dict[int, set[str]] = {}
+    if not cert_ids:
+        return out
+    q = (db.query(CertificateDomainMap.certificate_id, Team.name)
+         .join(Domain, Domain.id == CertificateDomainMap.domain_id)
+         .join(Team, Team.id == Domain.sy_team_id))
+    scope = domain_scope_team_ids(db, user)
+    if scope is not None:
+        q = q.filter(Domain.sy_team_id.in_(scope or {-1}))
+    ids = list(set(cert_ids))
+    for i in range(0, len(ids), 500):     # MSSQL parametre sınırı
+        for cid, name in q.filter(CertificateDomainMap.certificate_id.in_(ids[i:i + 500])).all():
+            out.setdefault(cid, set()).add(name)
+    return out
+
+
+def team_link(name: str) -> str:
+    """Panelde tıklanınca o ekibi seçen bağlantı (v3.9.51): [Ad](#ekip=Ad)."""
+    from urllib.parse import quote
+    return f"#ekip={quote(name)}"
+
+
+def _no_team(text: str, similar: list[str]) -> dict:
+    return {"toplam": 0, "hata": f"'{text}' adında bir ekip bulunamadı.",
+            "benzer_ekipler": [{"ad": n, "link": team_link(n)} for n in similar],
+            "ipucu": "Kullanıcıya benzer ekiplerden hangisini kastettiğini sor ya da en yakınıyla tekrar ara."}
+
+
 def tool_search_certificates(db: Session, user: User, metin: str | None = None,
-                             kalan_gun_en_fazla: int | None = None, suresi_dolmus: bool | None = None,
-                             pasifler_dahil: bool = False, tur: str | None = None) -> dict:
+                             kalan_gun_en_fazla: int | None = None, kalan_gun_en_az: int | None = None,
+                             suresi_dolmus: bool | None = None, pasifler_dahil: bool = False,
+                             tur: str | None = None, ekip: str | None = None, ortam: str | None = None,
+                             issuer: str | None = None, grupla: str | None = None) -> dict:
     from app.api.certificates import page_certificates
+    teams: list[str] = []
+    if ekip:
+        teams, similar = match_teams(db, ekip)
+        if not teams:
+            return _no_team(ekip, similar)
     page = page_certificates(page=0, size=1, all=True, q=metin or None,
                              is_active=None if pasifler_dahil else True,
                              f_name=None, f_ski=None, f_saniss=None, f_source=None,
@@ -212,15 +290,72 @@ def tool_search_certificates(db: Session, user: User, metin: str | None = None,
     certs = [r.cert for r in page.items]
     if tur:
         certs = [c for c in certs if (c.cert_type or "").lower() == tur.lower()]
+    if ortam:
+        certs = [c for c in certs if fold(c.environment or "") == fold(ortam)]
+    if issuer:
+        certs = [c for c in certs if fold(issuer) in fold(c.issuer or "")]
     if suresi_dolmus is True:
         certs = [c for c in certs if c.days_left is not None and c.days_left < 0]
     elif suresi_dolmus is False:
         certs = [c for c in certs if c.days_left is None or c.days_left >= 0]
+    # Gün aralığı: "en fazla N" tek başına verilirse süresi dolanlar dahil edilmez (0..N)
+    low = kalan_gun_en_az if kalan_gun_en_az is not None else (0 if kalan_gun_en_fazla is not None else None)
+    if low is not None:
+        certs = [c for c in certs if c.days_left is not None and c.days_left >= int(low)]
     if kalan_gun_en_fazla is not None:
-        certs = [c for c in certs if c.days_left is not None and 0 <= c.days_left <= kalan_gun_en_fazla]
+        certs = [c for c in certs if c.days_left is not None and c.days_left <= int(kalan_gun_en_fazla)]
+    by_team = _cert_teams(db, user, [c.id for c in certs])
+    if teams:
+        wanted = {_team_key(t) for t in teams}
+        certs = [c for c in certs if {_team_key(t) for t in by_team.get(c.id, ())} & wanted
+                 or _team_key(c.creator) in wanted]
     certs.sort(key=lambda c: (c.days_left is None, c.days_left if c.days_left is not None else 0))
-    return {"toplam": len(certs), "gosterilen": min(len(certs), MAX_LIST_ITEMS),
-            "sertifikalar": [_cert_row(c) for c in certs[:MAX_LIST_ITEMS]]}
+    out = {"toplam": len(certs)}
+    if teams:
+        out["ekip_eslesmesi"] = teams
+    if grupla:
+        counts: dict[str, int] = {}
+        for c in certs:
+            if grupla == "ekip":
+                keys = sorted(by_team.get(c.id) or ({c.creator} if c.creator else {"(ekipsiz)"}))
+            elif grupla == "ay":
+                keys = [c.valid_to.strftime("%Y-%m") if c.valid_to else "(tarihsiz)"]
+            else:
+                keys = [{"tur": c.cert_type, "issuer": c.issuer, "ortam": c.environment}.get(grupla) or "(boş)"]
+            for k in keys:
+                counts[k] = counts.get(k, 0) + 1
+        out["gruplar"] = [{"ad": k, "adet": v} for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+        return out
+    rows = []
+    for c in certs[:MAX_LIST_ITEMS]:
+        row = _cert_row(c)
+        row["sy_ekipler"] = sorted(by_team.get(c.id, ()))
+        rows.append(row)
+    out.update({"gosterilen": len(rows), "sertifikalar": rows})
+    return out
+
+
+def tool_list_teams(db: Session, user: User, metin: str | None = None) -> dict:
+    """SY ekipleri, domain ve (domain üzerinden bağlı) aktif sertifika sayılarıyla."""
+    from sqlalchemy import func
+    from app.core.security import domain_scope_team_ids
+    from app.db.models import Certificate, CertificateDomainMap, Domain, Team
+    q = db.query(Team).filter(Team.type == "SY")
+    scope = domain_scope_team_ids(db, user)
+    if scope is not None:
+        q = q.filter(Team.id.in_(scope or {-1}))
+    teams = q.all()
+    if metin:
+        key = _team_key(metin)
+        teams = [t for t in teams if key in _team_key(t.name)]
+    doms = dict(db.query(Domain.sy_team_id, func.count(Domain.id)).group_by(Domain.sy_team_id).all())
+    certs = dict(db.query(Domain.sy_team_id, func.count(func.distinct(CertificateDomainMap.certificate_id)))
+                 .join(CertificateDomainMap, CertificateDomainMap.domain_id == Domain.id)
+                 .join(Certificate, Certificate.id == CertificateDomainMap.certificate_id)
+                 .filter(Certificate.is_active.is_(True)).group_by(Domain.sy_team_id).all())
+    rows = sorted(({"ad": t.name, "domain_sayisi": doms.get(t.id, 0), "aktif_sertifika": certs.get(t.id, 0),
+                    "link": team_link(t.name)} for t in teams), key=lambda r: (-r["domain_sayisi"], r["ad"]))
+    return {"toplam": len(rows), "ekipler": rows[:100]}
 
 
 def tool_get_certificate(db: Session, user: User, id: int) -> dict:
@@ -252,15 +387,28 @@ def tool_get_certificate(db: Session, user: User, id: int) -> dict:
 def tool_search_domains(db: Session, user: User, metin: str | None = None,
                         durum: str | None = None, ekip: str | None = None) -> dict:
     from app.api.domains import page_domains
+    teams: list[str] = []
+    if ekip:
+        teams, similar = match_teams(db, ekip)
+        if not teams:
+            return _no_team(ekip, similar)
     page = page_domains(page=0, size=1, all=True, q=metin or None, status=durum or None,
-                        sy=ekip or None, sort="domain", dir="asc", f_domain=None, f_sy=None,
+                        sy=None, sort="domain", dir="asc", f_domain=None, f_sy=None,
                         f_ug=None, f_server=None, f_client=None, f_email=None, db=db, user=user)
+    items = page.items
+    if teams:
+        items = [d for d in items if d.sy_team and d.sy_team.name in teams]
     rows = [{"id": d.id, "domain": d.domain, "sy_ekip": d.sy_team.name if d.sy_team else None,
              "server_kalan_gun": d.server_days_left, "client_kalan_gun": d.client_days_left,
              "canli_dogrulama": d.live_check_status, "bekleyen_talep": d.pending_proposals,
-             "link": f"/domains?domain={d.id}"} for d in page.items]
-    return {"toplam": page.total, "durum_sayilari": page.counts,
-            "gosterilen": min(len(rows), MAX_LIST_ITEMS), "domainler": rows[:MAX_LIST_ITEMS]}
+             "link": f"/domains?domain={d.id}"} for d in items]
+    out = {"toplam": len(rows) if teams else page.total,
+           "gosterilen": min(len(rows), MAX_LIST_ITEMS), "domainler": rows[:MAX_LIST_ITEMS]}
+    if teams:
+        out["ekip_eslesmesi"] = teams
+    else:
+        out["durum_sayilari"] = page.counts
+    return out
 
 
 def tool_get_domain(db: Session, user: User, id: int) -> dict:
@@ -408,16 +556,77 @@ def tool_regression_run(db: Session, user: User, kosu: str | None = None) -> dic
     return regression.ai_run_report(db, kosu)
 
 
+# ---------------------------------------------------------------- "Neden?" ve "Yenileme etkisi" (v3.9.52)
+def _find_domain_id(db: Session, user: User, metin: str | None) -> int | dict:
+    from app.api.domains import page_domains
+    page = page_domains(page=0, size=5, all=False, q=metin or None, status=None, sy=None, sort="domain",
+                        dir="asc", f_domain=None, f_sy=None, f_ug=None, f_server=None, f_client=None,
+                        f_email=None, db=db, user=user)
+    items = page.items
+    exact = [d for d in items if fold(d.domain) == fold(metin or "")]
+    if exact or len(items) == 1:
+        return (exact or items)[0].id
+    if not items:
+        return {"hata": f"'{metin}' adında bir domain bulunamadı."}
+    return {"hata": "Birden çok domain eşleşti; hangisi?",
+            "adaylar": [{"id": d.id, "domain": d.domain, "link": f"/domains?domain={d.id}"} for d in items]}
+
+
+def tool_live_check_analysis(db: Session, user: User, id: int | None = None, domain: str | None = None) -> dict:
+    from app.api.domains import get_domain
+    from app.db.models import Domain
+    if id is None:
+        found = _find_domain_id(db, user, domain)
+        if isinstance(found, dict):
+            return found
+        id = found
+    d = _call(get_domain, int(id), db=db, user=user)     # yetki: domain detayını görebilen
+    if isinstance(d, dict):
+        return d
+    return ai_explain.live_check_analysis(db, db.get(Domain, int(id)))
+
+
+def tool_renewal_impact(db: Session, user: User, id: int) -> dict:
+    from app.api.certificates import get_certificate
+    from app.core.security import domain_scope_team_ids
+    from app.db.models import Certificate
+    c = _call(get_certificate, int(id), db=db, user=user)
+    if isinstance(c, dict):
+        return c
+    scope = domain_scope_team_ids(db, user)
+    return ai_explain.renewal_impact(db, db.get(Certificate, int(id)),
+                                     lambda dom: scope is None or dom.sy_team_id in scope)
+
+
+def tool_chain_findings(db: Session, user: User, id: int) -> dict:
+    from app.db.models import Certificate
+    if user.role != "admin":
+        return {"hata": "Zincir Kontrolü yalnız yöneticilere açık"}
+    cert = db.get(Certificate, int(id))
+    if cert is None:
+        return {"hata": "Sertifika bulunamadı"}
+    return ai_explain.chain_findings(db, cert)
+
+
 TOOLS = {
     "sertifika_ara": (tool_search_certificates, {
-        "description": "SSL sertifikalarını arar/süzer. Bitişe kalan güne göre en yakından sıralı döner. "
-                       "Varsayılan yalnız aktif sertifikalar.",
+        "description": "SSL sertifikalarını arar/süzer/sayar. Ekip (domain üzerinden SY ekibi ya da Oluşturan Ekip), "
+                       "tür, ortam, Issuer ve bitişe kalan gün aralığıyla birlikte süzülebilir. Bitişe en yakından "
+                       "sıralı döner, her satırda bağlı SY ekipleri vardır. Varsayılan yalnız aktif sertifikalar. "
+                       "'50 gün içinde bitecek' = kalan_gun_en_fazla 50; süresi dolanlar da istenirse kalan_gun_en_az "
+                       "eksi bir sayı (ör. -3650) ver.",
         "properties": {
-            "metin": {"type": "string", "description": "Ad, Subject, Issuer, Serial Number ya da SKI içinde geçen metin"},
-            "kalan_gun_en_fazla": {"type": "integer", "description": "Yalnız bitişine en fazla bu kadar gün kalanlar (süresi dolanlar hariç)"},
+            "metin": {"type": "string", "description": "Ad, Subject, Issuer, Serial Number ya da SKI içinde geçen metin (ekip adı DEĞİL)"},
+            "ekip": {"type": "string", "description": "SY ekip adı; büyük/küçük harf ve boşluk farkı önemli değil, kısmi ad olur"},
+            "kalan_gun_en_fazla": {"type": "integer", "description": "Bitişine en fazla bu kadar gün kalanlar"},
+            "kalan_gun_en_az": {"type": "integer", "description": "Bitişine en az bu kadar gün kalanlar (eksi = süresi dolmuş)"},
             "suresi_dolmus": {"type": "boolean", "description": "true: yalnız süresi dolmuşlar, false: dolmamışlar"},
             "pasifler_dahil": {"type": "boolean", "description": "Pasif sertifikalar da dahil edilsin mi"},
             "tur": {"type": "string", "enum": ["leaf", "intermediate", "root"]},
+            "ortam": {"type": "string", "enum": ["prod", "test"]},
+            "issuer": {"type": "string", "description": "Issuer içinde geçen metin, ör. DigiCert"},
+            "grupla": {"type": "string", "enum": ["ekip", "tur", "issuer", "ortam", "ay"],
+                       "description": "Liste yerine gruplara göre sayı döner (ay = bitiş ayı)"},
         }}),
     "sertifika_detay": (tool_get_certificate, {
         "description": "Bir sertifikanın tüm bilgileri: bağlı domainler, etkilenen uygulamalar, son uyarı mailleri.",
@@ -428,7 +637,7 @@ TOOLS = {
         "properties": {
             "metin": {"type": "string", "description": "Domain adı, sertifika sahibi ya da dış firma"},
             "durum": {"type": "string", "enum": ["valid", "expiring", "expired", "nocert"]},
-            "ekip": {"type": "string", "description": "SY ekip adı (tam ad)"},
+            "ekip": {"type": "string", "description": "SY ekip adı; büyük/küçük harf ve boşluk farkı önemli değil"},
         }}),
     "domain_detay": (tool_get_domain, {
         "description": "Bir domainin bilgileri, bağlı sertifikaları ve son Canlı Doğrulama sonucu (detayıyla).",
@@ -439,6 +648,25 @@ TOOLS = {
             "durum": {"type": "string", "enum": ["pending", "approved", "applied", "rejected", "cancelled", "all"]},
             "metin": {"type": "string", "description": "Domain, sertifika ya da uygulama adı"},
         }}),
+    "ekip_listesi": (tool_list_teams, {
+        "description": "SY ekiplerinin listesi: domain ve aktif sertifika sayıları, her ekip için seçme bağlantısı.",
+        "properties": {"metin": {"type": "string", "description": "Ekip adında geçen metin (boşsa hepsi)"}}}),
+    "canli_dogrulama_analizi": (tool_live_check_analysis, {
+        "description": "Bir domainin son Canlı Doğrulama sonucunu açıklar: durum, sunulan ve bağlı sertifikalar, "
+                       "her uyarı için ne olduğu, olası nedeni ve yapılacak iş ('bulgular'). 'Neden eşleşmiyor', "
+                       "'zincir uyarısı ne demek', 'neden ulaşılamıyor' sorularında kullan.",
+        "properties": {"id": {"type": "integer", "description": "Domain id"},
+                       "domain": {"type": "string", "description": "id bilinmiyorsa domain adı"}}}),
+    "yenileme_etkisi": (tool_renewal_impact, {
+        "description": "Bir sertifika yenilenirse ne etkilenir: bağlı domainler (Server/Trusted), güncellenecek "
+                       "sunucular, LB/WAF/SSL Pinning, uygulamalar, Trusted olarak ekleyen ekipler, alt "
+                       "sertifikalar, açık talepler ve sıralı 'yapilacaklar' listesi.",
+        "properties": {"id": {"type": "integer", "description": "Sertifika id (bilinmiyorsa önce sertifika_ara)"}},
+        "required": ["id"]}),
+    "zincir_kontrolu": (tool_chain_findings, {
+        "description": "Yönetici: Zincir Kontrolü'nün bir sertifika için bulduğu farklar (tür, üst sertifika, "
+                       "SKI, AKI) ve ne anlama geldikleri.",
+        "properties": {"id": {"type": "integer", "description": "Sertifika id"}}, "required": ["id"]}),
     "genel_durum": (tool_dashboard, {
         "description": "Anasayfa özeti: domain/sertifika sayıları, ekip bazında domain sayısı, yaklaşan bitişler.",
         "properties": {}}),
@@ -498,6 +726,7 @@ TOOLS = {
 }
 
 REGRESSION_TOOLS = ("regresyon_testleri", "regresyon_sonucu")
+ADMIN_TOOLS = ("zincir_kontrolu",)
 REGRESSION_PROMPT = (
     "Kullanıcı şu an Jumbo'nun Regresyon Testi sayfasında, sürüm öncesi test yapıyor. "
     "Bir senaryonun adımı sorulursa Kullanım Kılavuzu'na da bakarak adım adım, kısa anlat; hangi ekranda "
@@ -516,7 +745,7 @@ def _available(name: str, user: User, cfg: dict) -> bool:
     Audit Log yalnız yönetici; tablo okuma yalnız her şeyi gören roller (ekip kapsamı uygulanamaz).
     Kılavuz araçları yalnız Ayarlar'da kurum wiki'si tanımlıysa sunulur. Regresyon araçları her
     durumda yalnız yöneticiye (Regresyon Testi sayfası gibi)."""
-    if name in REGRESSION_TOOLS:
+    if name in REGRESSION_TOOLS or name in ADMIN_TOOLS:
         return user.role == "admin"
     if name in ("kilavuz_ara", "kilavuz_oku"):
         return wiki.is_configured(cfg)
@@ -552,6 +781,7 @@ def run_tool(db: Session, user: User, name: str, raw_args: str | dict | None,
     if not _available(name, user, cfg):
         msg = ("Kayıt geçmişini yalnız yöneticiler görebilir" if name == "kayit_gecmisi"
                else "Regresyon testlerini yalnız yöneticiler görebilir" if name in REGRESSION_TOOLS
+               else "Zincir Kontrolü yalnız yöneticilere açık" if name in ADMIN_TOOLS
                else "Bu araç bu kullanıcıya kapalı")
         return json.dumps({"hata": msg}, ensure_ascii=False)
     try:
@@ -569,6 +799,19 @@ def run_tool(db: Session, user: User, name: str, raw_args: str | dict | None,
         db.rollback()
         result = {"hata": f"Araç çalışmadı: {type(exc).__name__}"}
     return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def _clean_args(name: str, raw_args) -> dict:
+    """Öğrenme için saklanan araç değerleri: yalnız tanımlı alanlar, boşlar atılır."""
+    entry = TOOLS.get(name)
+    if entry is None:
+        return {}
+    try:
+        args = raw_args if isinstance(raw_args, dict) else json.loads(raw_args or "{}")
+    except ValueError:
+        return {}
+    allowed = set(entry[1]["properties"])
+    return {k: v for k, v in (args or {}).items() if k in allowed and v not in (None, "", [])}
 
 
 # ---------------------------------------------------------------- sohbet
@@ -591,7 +834,7 @@ def _wiki_digest(db: Session) -> str:
 
 
 def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
-                  db: Session | None = None) -> str:
+                  db: Session | None = None, team: str | None = None) -> str:
     name = cfg.get("assistant_name") or "Jumbo AI"
     lines = [
         f"Sen {name}'sın: bankanın 'Jumbo Sertifika Takip' uygulamasının yardımcısısın.",
@@ -612,6 +855,11 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
              if full_access(cfg) else
              "Araçlar yalnız bu kullanıcının görmeye yetkili olduğu kayıtları döndürür."),
             "Araç 'hata' dönerse nedenini kullanıcıya aynen söyle.",
+            "Soruda ekip adı geçiyorsa sertifika_ara/domain_ara'nın 'ekip' alanını kullan (metin alanına ekip adı "
+            "yazma). Araç 'benzer_ekipler' dönerse kullanıcıya hangisini kastettiğini sor. 'Expire olacak' ya da "
+            "'bitecek' = bitişine 0 ya da daha fazla gün kalan; 'expire olmuş' = süresi dolmuş.",
+            "Ekip adı yazdığında onu her zaman aracın verdiği 'link' ile, yoksa [Ekip Adı](#ekip=Ekip%20Adı) "
+            "biçiminde bağlantı yap; kullanıcı tıklayınca o ekibi seçer. 'benzer_ekipler' önerirken de bağlantı kullan.",
             "Önce hazır araçları dene (sertifika_ara, domain_ara, degisiklik_talepleri …). Yetmezse "
             "veri_tablolari ile tabloları ve alanları öğren, veri_sorgula ile oku ya da say.",
             (GUIDE_PROMPT + " Cevabın sonunda kılavuz sayfasının bağlantısını aracın verdiği 'link' ile ver, "
@@ -621,6 +869,7 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
             "Kayıtlardan söz ederken aracın verdiği 'link' ile Markdown bağlantısı ver, ör. "
             "[web.firma.com](/domains?domain=12).",
             "Araçlardaki saatler Türkiye saatidir.",
+            TABLE_PROMPT,
         ]
     else:
         lines.append("Jumbo kayıtlarına erişimin yok; kayıtlarla ilgili sorularda kullanıcıyı ilgili ekrana yönlendir.")
@@ -631,6 +880,9 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
                          "--- KULLANIM KILAVUZU ---\n" + digest + "--- KILAVUZ SONU ---")
         else:
             lines.append(NO_GUIDE_PROMPT)
+    if team:
+        lines.append(f"Kullanıcı panelde '{team}' ekibini seçti. Soruda başka bir ekip ya da 'tüm ekipler' "
+                     f"denmedikçe soru bu ekiple ilgilidir: araçlarda ekip='{team}' kullan ve cevapta ekibi belirt.")
     if page:
         lines.append(f"Kullanıcı şu an bu ekranda: {page[:200]}")
         if page.startswith("/regression") and user.role == "admin":
@@ -638,6 +890,61 @@ def system_prompt(cfg: dict, user: User, page: str | None, with_tools: bool,
     if cfg.get("extra_instructions"):
         lines.append(str(cfg["extra_instructions"])[:4000])
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- odak: panel bir kayıtla açıldı (v3.9.52)
+FOCUS_CHARS = 14_000
+LIVE_PROMPT = (
+    "Kullanıcı aşağıdaki domainin Canlı Doğrulama sonucunu ve uyarılarını soruyor ('Neden?'). Cevabı yalnız bu "
+    "veriye dayandır, veride olmayan bir neden uydurma. Biçim: önce 'Kısaca:' ile başlayan tek cümle. Sonra "
+    "'### Neden?' başlığı altında her kırmızı/sarı bulguyu sertifika uzmanı olmayan birinin anlayacağı sade "
+    "dille açıkla (gerekirse bir benzetme kullan). Sonra '### Ne yapmalı?' başlığı altında numaralı adımlar yaz; "
+    "bulguların 'yapilacak' alanına dayan, sunucu, sertifika ve ekran adlarını açıkça ver. Bilgi seviyesindeki "
+    "bulguları en sonda bir-iki satır not olarak ekle. Sorun yoksa bunu söyle ve kısa tut.")
+IMPACT_PROMPT = (
+    "Kullanıcı aşağıdaki sertifikayı yenilerse neyin etkileneceğini soruyor. Cevabı yalnız bu veriye dayandır. "
+    "Biçim: önce 'Kısaca:' ile başlayan tek cümle (kaç domain, kaç uygulama, hangi ekipler, bitişe kaç gün "
+    "kaldı). Sonra '### Etkilenenler' başlığı altında tablo: Domain | Bağlantı | SY Ekip | Güncellenecek "
+    "Sunucular | LB | WAF | SSL Pinning (ayrıntısı kapalı domainlerde '—'). Uygulama varsa altında ayrı kısa "
+    "tablo: Uygulama | İlişki | Ekip. Sonra '### Yapılacaklar' başlığı altında 'yapilacaklar' sırasıyla "
+    "numaralı liste; her adımda işi kimin yapacağını (ekip) belirt. Sonra '### Kime haber verilmeli' altında "
+    "Server ve Trusted ekipleri ekip bağlantısıyla yaz. Alt sertifikası olan bir Intermediate/Root ise ya da "
+    "SSL Pinning varsa bunu '> ' ile başlayan uyarı satırında vurgula.")
+CHAIN_PROMPT = (
+    "Kullanıcı (yönetici) Zincir Kontrolü'nün aşağıdaki sertifika için bulduğu farkları soruyor. Her farkın ne "
+    "demek olduğunu, neden oluşmuş olabileceğini ve 'Düzelt'e basmanın neyi değiştireceğini sade dille anlat. "
+    "Biçim: 'Kısaca:' cümlesi, '### Neden?' ve '### Ne yapmalı?' başlıkları.")
+FOCUS_KINDS = {"canli": "domain", "yenileme": "sertifika", "zincir": "sertifika"}
+
+
+def focus_context(db: Session, user: User, cfg: dict, focus) -> tuple[str | None, str | None]:
+    """Panel 'Neden?' / 'Yenileme etkisi' düğmesiyle açıldıysa: (sistem mesajına eklenecek metin, araç adı).
+    Veri, soranın yetkisiyle (tam erişimde Genel İzleyici gözüyle) okunur; okunamazsa hata metni eklenir."""
+    if not isinstance(focus, dict) or focus.get("tur") not in FOCUS_KINDS:
+        return None, None
+    try:
+        rid = int(focus.get("id"))
+    except (TypeError, ValueError):
+        return None, None
+    kind = focus["tur"]
+    reader = _reader(user, cfg)
+    name, prompt = {"canli": ("canli_dogrulama_analizi", LIVE_PROMPT),
+                    "yenileme": ("yenileme_etkisi", IMPACT_PROMPT),
+                    "zincir": ("zincir_kontrolu", CHAIN_PROMPT)}[kind]
+    if not _available(name, user, cfg) and name in ADMIN_TOOLS:
+        return "Bu kayıt için açıklama yalnız yöneticilere açık; kullanıcıya bunu söyle.", None
+    try:
+        data = TOOLS[name][0](db, reader, id=rid)
+    except HTTPException as exc:
+        data = {"hata": exc.detail}
+    except Exception as exc:   # açıklama verisi okunamasa da soru cevaplansın
+        logger.exception("AI odak verisi okunamadı: %s %s", kind, rid)
+        db.rollback()
+        data = {"hata": f"Kayıt okunamadı: {type(exc).__name__}"}
+    text = json.dumps(data, ensure_ascii=False, default=str)
+    if len(text) > FOCUS_CHARS:
+        text = text[:FOCUS_CHARS] + " …(kısaltıldı)"
+    return f"{prompt}\n--- KAYIT VERİSİ ({name}) ---\n{text}\n--- KAYIT VERİSİ SONU ---", name
 
 
 def _clean_history(messages: list[dict]) -> list[dict]:
@@ -650,8 +957,10 @@ def _clean_history(messages: list[dict]) -> list[dict]:
     return out
 
 
-def ask(db: Session, user: User, messages: list[dict], page: str | None = None) -> dict:
-    """→ {"answer": str, "tools_used": [str], "tool_mode": bool}"""
+def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
+        team: str | None = None, focus: dict | None = None) -> dict:
+    """→ {"answer": str, "tools_used": [str], "tool_mode": bool, "learned_used": int, "trace": str}
+    trace: sunucunun imzaladığı soru + araç yolu; 👍/👎 geri bildirimde geri gelir (ai_learning)."""
     cfg = get_category(db, "ai", mask_secrets=False)
     if not is_available(cfg):
         raise AiError("AI asistanı kapalı ya da ayarları eksik (Ayarlar > AI Asistanı).")
@@ -662,8 +971,31 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None) 
         raise AiError(f"Bugünkü soru sınırına ulaştınız ({cfg.get('daily_limit')}). Yarın tekrar deneyin.")
 
     with_tools = bool(cfg.get("use_tools", True))
-    convo = [{"role": "system", "content": system_prompt(cfg, user, page, with_tools, db)}] + history
-    used: list[str] = []
+    question = history[-1]["content"]
+    learned = ai_learning.similar(db, question) if cfg.get("learn_enabled", True) else []
+    if team:   # yalnız var olan bir ekip (panelden gelen ad uydurma olmasın)
+        found, _ = match_teams(db, team)
+        team = found[0] if found else None
+
+    focus_text, focus_tool = focus_context(db, user, cfg, focus)
+
+    def _system(tools_on: bool) -> dict:
+        text = system_prompt(cfg, user, page, tools_on, db, team)
+        if focus_text:
+            text += "\n" + focus_text
+        block = ai_learning.prompt_block(learned if tools_on else
+                                         [i for i in learned if i.get("tur") == "duzeltme"])
+        return {"role": "system", "content": text + ("\n" + block if block else "")}
+
+    convo = [_system(with_tools)] + history
+    used: list[str] = [focus_tool] if focus_tool else []
+    calls_made: list[dict] = []
+
+    def _done(answer: str) -> dict:
+        return {"answer": answer, "tools_used": used, "tool_mode": with_tools,
+                "learned_used": len(learned),
+                "trace": ai_learning.sign_trace(user.username, question, calls_made, answer)}
+
     for _ in range(MAX_TOOL_ROUNDS + 1):
         body = {"model": cfg["model"], "messages": convo, "temperature": 0.2}
         if with_tools:
@@ -672,23 +1004,22 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None) 
             data = _post(cfg, body)
         except _HttpError as exc:
             # Servis tool calling'i desteklemiyorsa bir kez araçsız dene (genel sohbet)
-            if with_tools and exc.status in (400, 422) and not used:
+            if with_tools and exc.status in (400, 422) and not calls_made:
                 logger.warning("AI servisi araçlı isteği reddetti, araçsız deneniyor: %s", exc.text[:200])
                 with_tools = False
-                convo[0] = {"role": "system", "content": system_prompt(cfg, user, page, False, db)}
+                convo[0] = _system(False)
                 continue
             raise
         msg = _message(data)
         calls = msg.get("tool_calls") or []
         if not calls or not with_tools:
-            return {"answer": (msg.get("content") or "").strip() or "(AI boş cevap döndürdü)",
-                    "tools_used": used, "tool_mode": with_tools}
+            return _done((msg.get("content") or "").strip() or "(AI boş cevap döndürdü)")
         convo.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
         for call in calls:
             fn = (call.get("function") or {})
             name = fn.get("name") or ""
             used.append(name)
+            calls_made.append({"ad": name, "args": _clean_args(name, fn.get("arguments"))})
             convo.append({"role": "tool", "tool_call_id": call.get("id") or name,
                           "content": run_tool(db, user, name, fn.get("arguments"), cfg)})
-    return {"answer": "Bu soru için çok fazla adım gerekti; soruyu daha dar sormayı deneyin.",
-            "tools_used": used, "tool_mode": with_tools}
+    return _done("Bu soru için çok fazla adım gerekti; soruyu daha dar sormayı deneyin.")

@@ -30,6 +30,15 @@ EXPECTATIONS: list[dict] = [
         "feature": "Standart Ad (isimlendirme kuralı)",
         "script": "db/degisiklikler/v3.9.39-standart-ad.sql",
     },
+    {
+        "key": "ai_learned_items",
+        "version": "3.9.51",
+        "title": "AI'ın öğrendikleri için ayrı tablo",
+        "table": "ai_learned_items",
+        "column": "question",
+        "feature": "AI'ın öğrendikleri ayrı tabloda (yokken Ayarlar tablosunda tek satırda tutulur)",
+        "script": "db/degisiklikler/v3.9.51-ai-ogrenilenler.sql",
+    },
 ]
 
 _lock = threading.Lock()

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../api/client'
@@ -44,6 +44,27 @@ describe('AiAssistant', () => {
       messages: [{ role: 'user', content: 'Senaryo MAIL-A1 nasıl yapılır?' }], page: '/regression' })
   })
 
+  it('Neden? konusu: kayıt her soruda gider, Yeni sohbet konuyu kaldırır (v3.9.52)', async () => {
+    apiGet.mockResolvedValue({ data: ON })
+    apiPost.mockResolvedValue({ data: { answer: 'Kısaca: ara sertifika eksik.', tools_used: ['canli_dogrulama_analizi'], tool_mode: true } })
+    renderPage(<AiAssistant />, { url: '/domains?domain=5' })
+    await screen.findByRole('button', { name: "Fil'a sor" })
+    act(() => askAi('web.firma.local için Canlı Doğrulama uyarı veriyor. Neden?',
+                    { tur: 'canli', id: 5, label: 'web.firma.local · Canlı Doğrulama' }))
+    expect(await screen.findByText('Kısaca: ara sertifika eksik.')).toBeTruthy()
+    expect(screen.getByText('Konu: web.firma.local · Canlı Doğrulama')).toBeTruthy()
+    expect(screen.getByText('Baktığı yerler: Canlı Doğrulama')).toBeTruthy()
+    expect(apiPost).toHaveBeenLastCalledWith('/ai/chat', expect.objectContaining({ focus: { tur: 'canli', id: 5 } }))
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Hangi sunucu?{Enter}')
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(2))
+    expect(apiPost).toHaveBeenLastCalledWith('/ai/chat', expect.objectContaining({ focus: { tur: 'canli', id: 5 } }))
+    await userEvent.click(screen.getByRole('button', { name: 'Yeni sohbet' }))
+    expect(screen.queryByTestId('ai-focus-bar')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Onay bekleyen değişiklik talepleri neler?' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledTimes(3))
+    expect(apiPost.mock.calls[2][1]).not.toHaveProperty('focus')
+  })
+
   it('soruyu gönderir, cevaptaki kayıt bağlantısını gösterir', async () => {
     apiGet.mockResolvedValue({ data: ON })
     apiPost.mockResolvedValue({ data: {
@@ -59,6 +80,49 @@ describe('AiAssistant', () => {
     expect(screen.queryByText(/Bu sayfa/)).toBeNull()   // v3.9.16: panelde sayfa adı yazmaz (AI'a yine gider)
     expect(apiPost).toHaveBeenCalledWith('/ai/chat', {
       messages: [{ role: 'user', content: 'Bitecekler?' }], page: '/domains' })
+  })
+
+  it('👍 yolu öğretir, 👎 notu yöneticiye gönderir', async () => {
+    apiGet.mockResolvedValue({ data: { ...ON, learn: true } })
+    apiPost.mockImplementation(async (url: string) => (url === '/ai/chat'
+      ? { data: { answer: 'Cevap', tools_used: ['sertifika_ara'], tool_mode: true, learned_used: 1, trace: 'iz-1' } }
+      : { data: { durum: 'aktif', mesaj: 'Teşekkürler, bu yolu öğrendim.' } }))
+    renderPage(<AiAssistant />)
+    await userEvent.click(await screen.findByRole('button', { name: "Fil'a sor" }))
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Bitecekler?{Enter}')
+    expect(await screen.findByText('Baktığı yerler: SSL Sertifikaları, Öğrendikleri')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Doğru cevap' }))
+    expect(await screen.findByText('Teşekkürler, bu yolu öğrendim.')).toBeTruthy()
+    expect(apiPost).toHaveBeenCalledWith('/ai/feedback', { trace: 'iz-1', vote: 'up', note: '' })
+    expect((screen.getByRole('button', { name: 'Yanlış cevap' }) as HTMLButtonElement).disabled).toBe(true)
+
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Dolmuşlar?{Enter}')
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Yanlış cevap' })).toHaveLength(2))
+    await userEvent.click(screen.getAllByRole('button', { name: 'Yanlış cevap' })[1])
+    await userEvent.type(screen.getByLabelText('Doğrusu ne olmalıydı? (isteğe bağlı)'), 'Pasifleri sayma')
+    await userEvent.click(screen.getByRole('button', { name: 'Yöneticiye gönder' }))
+    await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/ai/feedback', { trace: 'iz-1', vote: 'down', note: 'Pasifleri sayma' }))
+  })
+
+  it('cevaptaki ekibe tıklayınca ekip seçilir, sonraki sorular o ekiple gider', async () => {
+    apiGet.mockResolvedValue({ data: ON })
+    apiPost.mockResolvedValue({ data: {
+      answer: 'Bulamadım, şunu mu kastettiniz?\n- [MoneyTalks](#ekip=MoneyTalks)\n- [Ödeme Sistemleri](#ekip=%C3%96deme%20Sistemleri)',
+      tools_used: ['sertifika_ara'], tool_mode: true } })
+    renderPage(<AiAssistant />)
+    await userEvent.click(await screen.findByRole('button', { name: "Fil'a sor" }))
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Monytalk sertifikaları{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Ödeme Sistemleri ekibini seç' }))
+    expect(screen.getByText('Ekip: Ödeme Sistemleri')).toBeTruthy()
+    await userEvent.click(screen.getByText('süresi dolmuş sertifikaları'))
+    await waitFor(() => expect(apiPost).toHaveBeenLastCalledWith('/ai/chat', expect.objectContaining({
+      team: 'Ödeme Sistemleri',
+      messages: expect.arrayContaining([{ role: 'user', content: 'Ödeme Sistemleri ekibinin süresi dolmuş sertifikaları' }]) })))
+    // Seçim kaldırılınca ekip gitmez
+    await userEvent.click(within(screen.getByTestId('ai-team-bar')).getByTestId('CancelIcon'))
+    expect(screen.queryByText('Ekip: Ödeme Sistemleri')).toBeNull()
+    await userEvent.type(screen.getByPlaceholderText('Sorunuzu yazın…'), 'Genel?{Enter}')
+    await waitFor(() => expect(apiPost.mock.calls.at(-1)?.[1]).not.toHaveProperty('team'))
   })
 
   it('kılavuz cevabındaki wiki linki yeni sekmede açılır', async () => {

@@ -28,6 +28,7 @@ SENSITIVE_KEYS = {
     "jenkins.api_token",     # Jenkins API token ya da şifre (Basic auth)
     "ai.api_key",            # Kurum içi AI servisinin API anahtarı
     "ai.wiki_token",         # Kullanım Kılavuzu'nun okunduğu kurum wiki'sinin token'ı / şifresi
+    "oracle.password",       # Veri çekilen Oracle veritabanı kullanıcısının şifresi (v3.9.47)
 }
 
 DEFAULTS: dict[str, dict] = {
@@ -293,6 +294,9 @@ DEFAULTS: dict[str, dict] = {
         # ayarlar hariç). Kapalı: AI yalnız soranın ekranda görebildiği kayıtları okur.
         "full_access": True,
         "daily_limit": 100,           # kullanıcı başına günlük soru sınırı (0 = sınırsız)
+        # Öğrenme (v3.9.51): 👍/👎 geri bildirimden öğrenilen yollar ve yönetici onaylı düzeltmeler
+        # benzer sorularda AI'a eklenir (bkz. ai_learning.py). Kayıtlar app_settings'te ai_learned.items.
+        "learn_enabled": True,
         "extra_instructions": "",     # AI'a her soruda verilecek ek talimat (banka kuralları vb.)
         # Sohbet panelindeki hazır sorular (admin Ayarlar'dan ekler/çıkarır; sıra korunur)
         "suggestions": [
@@ -311,6 +315,20 @@ DEFAULTS: dict[str, dict] = {
         "proxy_url": "",
         "skip_cert_verify": False,    # https sertifikasını doğrulama (YALNIZ dev) — AI servisi ve wiki
         "timeout_seconds": 60,
+    },
+    "oracle": {
+        # Veri çekilecek Oracle veritabanı (v3.9.47). Veritabanı Değişiklikleri sayfasının "Oracle"
+        # sekmesinden yalnız OKUMA sorgusu (SELECT / WITH) çalıştırılır. Boş alanlar ORACLE_* ortam
+        # değişkenlerinden tamamlanır (bkz. config.py). python-oracledb "thin" mod: Instant Client gerekmez.
+        "host": "",
+        "port": 1521,
+        "service_name": "",           # ör. ORCLPDB1 (SID değil, servis adı)
+        "user": "",
+        "password": "",               # gizli — Fernet ile şifrelenir, ekrana geri gelmez
+        # İsteğe bağlı: tam bağlantı tanımı (TNS tanımı ya da host:port/servis). Doluysa
+        # host/port/servis yerine bu kullanılır.
+        "dsn": "",
+        "timeout_seconds": 30,        # bağlanma ve sorgu süresi sınırı
     },
     "naming": {
         # Sertifika Standart Adı (v3.9.39): CA_Tür_alanadı_yyyymmdd[_prod|_test].

@@ -34,11 +34,12 @@ ACTION_LABELS = {
     "trigger": "Tetikleme", "rerun": "Yeniden çalıştırma", "retry": "Adım tekrarı",
     "cancel": "İptal", "ct-scan": "CT izleme", "mail_retry": "Mail yeniden kuyruğa",
     "name_mismatch_ok": "Adres uyumsuzluğu onayı", "chain_repair": "Zincir düzeltme",
-    "ai_ask": "AI sorusu",
+    "ai_ask": "AI sorusu", "ai_feedback": "AI geri bildirimi", "ai_learned": "AI öğrendikleri",
     "regression_start": "Regresyon testi başladı", "regression_mark": "Regresyon senaryosu",
     "regression_end": "Regresyon testi bitti", "regression_auto": "Regresyon otomatik kontrol",
     "regression_lab": "Regresyon test hazırlığı", "regression_cleanup": "Regresyon test verisi temizlendi",
     "db_console_run": "Veritabanı değişikliği", "db_console_try": "Veritabanı değişikliği (deneme)",
+    "db_console_oracle": "Oracle sorgusu",
 }
 
 # İşlem rengi (UI çip) — kategori renginden bağımsız, işlemin doğasına göre
@@ -201,6 +202,11 @@ def summarize(action: str, details) -> str:
         return f"{details.get('job', '')} {st}" + (f" — {', '.join(bits)}" if bits else "")
     if action == "ai_ask":
         return details.get("question") or ""
+    if action == "ai_feedback":
+        vote = "👍" if details.get("vote") == "up" else "👎"
+        return f"{vote} {details.get('question') or ''}" + (f" — {details['note']}" if details.get("note") else "")
+    if action == "ai_learned":
+        return f"{details.get('change') or ''}: {details.get('question') or ''}"
     if action == "test":
         return f"{details.get('target', '')}: {'başarılı' if details.get('success') else 'BAŞARISIZ'}"
     if action == "regression_start":
@@ -208,7 +214,7 @@ def summarize(action: str, details) -> str:
     if action == "regression_mark":
         res = {"pass": "Geçti", "fail": "Kaldı", "skip": "Atlandı"}.get(details.get("result"), "işaret kaldırıldı")
         return f"{details.get('scenario') or ''}: {res}" + (f" — {details['note']}" if details.get("note") else "")
-    if action in ("db_console_run", "db_console_try"):
+    if action in ("db_console_run", "db_console_try", "db_console_oracle"):
         st = "başarılı" if details.get("ok") else f"HATA: {details.get('error') or ''}"
         return f"{details.get('title') or ''} — {st}"
     if action == "regression_lab":
