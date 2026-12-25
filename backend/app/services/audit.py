@@ -47,6 +47,7 @@ ACTION_CATEGORY: dict[str, str] = {
     "ai_feedback": "system", "ai_learned": "system",
     "regression_start": "system", "regression_mark": "system", "regression_end": "system",
     "regression_auto": "system", "db_console_run": "system", "db_console_try": "system",
+    "db_console_oracle": "system",
 }
 # Tabloya göre güvenlik sayılan değişiklikler (kullanıcı/rol/ayar)
 _SECURITY_TABLES = ("users", "user_teams", "teams", "app_settings")

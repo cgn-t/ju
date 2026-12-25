@@ -45,6 +45,16 @@ class Settings(BaseSettings):
     # betiklerini sayfaya yapıştırıp çalıştırır. Sayfa veritabanında her şeyi yapabildiği için
     # yalnız DB_CONSOLE=1 olan ortamda açılır; kapalıyken menüde görünmez, uçlar 404 döner.
     db_console: bool = False
+    # Oracle (v3.9.47, veri çekmek için, salt okunur sorgu): normalde Veritabanı Değişiklikleri >
+    # Oracle sekmesinden girilir. Orada boş bırakılan alan bu ortam değişkenlerinden alınır
+    # (OpenShift secret'tan vermek isterseniz): ORACLE_HOST, ORACLE_PORT, ORACLE_SERVICE_NAME,
+    # ORACLE_USER, ORACLE_PASSWORD, ORACLE_DSN.
+    oracle_host: str = ""
+    oracle_port: int = 0
+    oracle_service_name: str = ""
+    oracle_user: str = ""
+    oracle_password: str = ""
+    oracle_dsn: str = ""
 
     @property
     def effective_database_url(self) -> str:
