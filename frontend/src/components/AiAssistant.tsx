@@ -80,6 +80,8 @@ function readStored(): ChatMessage[] {
 
 export { AiText }
 
+const PANEL_ATTR = 'data-jumbo-ai-panel'
+
 export default function AiAssistant() {
   const location = useLocation()
   const { data: status } = useAiStatus()
@@ -139,6 +141,20 @@ export default function AiAssistant() {
 
   useEffect(() => {
     if (open) inputRef.current?.focus()
+  }, [open])
+
+  // Panelin yanındaki boşluğa (sayfaya) tıklayınca panel kapanır (v3.9.54).
+  // Panelin kendisi, açılan menüler ve kayıt pencereleri (Domain/Sertifika Detay vb.) kapatmaz.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target
+      if (!(t instanceof Element) || t === document.documentElement) return
+      if (t.closest(`[${PANEL_ATTR}], .MuiModal-root, .MuiPopover-root, .MuiPopper-root, .MuiSnackbar-root`)) return
+      setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
   }, [open])
 
   const toggleWide = () => setWide((b) => {
@@ -220,7 +236,7 @@ export default function AiAssistant() {
     <ThemeProvider theme={brandTheme}>
       {/* Değişiklik talebi penceresi gibi sağdan açılır; sayfayı karartmaz, sayfa kullanılabilir kalır */}
       <Drawer anchor="right" variant="persistent" open={open}
-              slotProps={{ paper: { role: 'dialog', 'aria-label': name, sx: {
+              slotProps={{ paper: { role: 'dialog', 'aria-label': name, ...{ [PANEL_ATTR]: '' }, sx: {
                 width: { xs: '100%', md: width }, maxWidth: '100%', borderLeft: 1, borderColor: 'divider',
                 boxShadow: '-12px 0 32px rgba(0,0,0,0.18)',
                 transition: 'width 180ms ease',

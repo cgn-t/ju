@@ -167,6 +167,25 @@ describe('AiAssistant', () => {
     expect(localStorage.getItem('jumbo.ai.big')).toBe('1')
   })
 
+  it('yandaki boşluğa tıklayınca panel kapanır; panelin içi ve kayıt pencereleri kapatmaz (v3.9.54)', async () => {
+    apiGet.mockResolvedValue({ data: ON })
+    renderPage(<AiAssistant />)
+    await userEvent.click(await screen.findByRole('button', { name: "Fil'a sor" }))
+    const panel = screen.getByRole('dialog', { name: 'Fil' })
+    fireEvent.mouseDown(screen.getByPlaceholderText('Sorunuzu yazın…'))
+    fireEvent.mouseDown(panel)
+    const modal = document.createElement('div')
+    modal.className = 'MuiModal-root'
+    const inner = document.createElement('button')
+    modal.appendChild(inner)
+    document.body.appendChild(modal)
+    fireEvent.mouseDown(inner)
+    expect(screen.queryByRole('button', { name: "Fil'a sor" })).toBeNull()
+    modal.remove()
+    fireEvent.mouseDown(document.body)
+    expect(await screen.findByRole('button', { name: "Fil'a sor" })).toBeTruthy()
+  })
+
   it('hazır soru yoksa öneri ve menü düğmesi görünmez', async () => {
     apiGet.mockResolvedValue({ data: { ...ON, suggestions: [] } })
     apiPost.mockResolvedValue({ data: { answer: 'tamam', tools_used: [], tool_mode: true } })
