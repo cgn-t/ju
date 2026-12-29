@@ -28,6 +28,7 @@ import ListPagination from '../components/ListPagination'
 import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
 import { CARD_SX } from '../components/DetailCards'
+import { ChecklistMini } from '../components/DomainChecklist'
 import { ActiveFilters, DaysLeftPill, Ellipsis, EmptyState, ListCard, RowMenu, SearchBox, StatusTabs } from '../components/ListKit'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { mappingTypeLabel } from '../theme'
@@ -357,21 +358,25 @@ export default function Domains() {
           <TableContainer sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ minWidth: 1000, tableLayout: 'fixed' }}>
               <colgroup>
-                <col style={{ width: '24%' }} />
-                <col style={{ width: '15%' }} />
-                <col style={{ width: '11%' }} />
-                <col style={{ width: '23%' }} />
-                <col style={{ width: '11%' }} />
+                <col style={{ width: '20%' }} />
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '18%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '17%' }} />
                 <col style={{ width: '13%' }} />
                 <col style={{ width: 52 }} />
               </colgroup>
               <TableHead>
                 <TableRow>
-                  {COLS.map((c) => (
+                  {COLS.map((c) => [
+                    c.key === 'email' && (
+                      <TableCell key="checklist" sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}>Kontrol Çizelgesi</TableCell>
+                    ),
                     <ColHeaderCell key={c.key} def={c} cf={cf}
                                    sort={{ active: sort === c.key, direction: dir,
-                                           onClick: () => toggleSort(c.key as SortKey) }} />
-                  ))}
+                                           onClick: () => toggleSort(c.key as SortKey) }} />,
+                  ])}
                   <TableCell aria-label="İşlemler" />
                 </TableRow>
               </TableHead>
@@ -395,6 +400,7 @@ export default function Domains() {
                       <TableCell><Tooltip title={cc ? `${cc.name} · ${cc.valid_to ? new Date(cc.valid_to).toLocaleDateString('tr-TR') : ''}` : ''}>
                         <span><DaysLeftPill days={d.client_days_left} /></span>
                       </Tooltip></TableCell>
+                      <TableCell><ChecklistMini s={d.checklist} /></TableCell>
                       <TableCell><Ellipsis secondary>{d.sy_team?.email ?? '—'}</Ellipsis></TableCell>
                       <TableCell align="right" sx={{ px: 0.5 }} onClick={(e) => e.stopPropagation()}>{rowMenu(d)}</TableCell>
                     </TableRow>

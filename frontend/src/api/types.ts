@@ -304,6 +304,31 @@ export interface Domain {
   live_check_at?: string | null
   pending_proposals?: number
   can_edit?: boolean | null   // yalnız tekil GET: bu kullanıcı düzenleyebilir mi
+  checklist?: ChecklistSummary | null  // yalnız sayfalı liste: Kontrol Çizelgesi özeti (v3.9.55)
+}
+
+// ---- Domain Kontrol Çizelgesi (v3.9.55) ----
+export type ChecklistStatus = 'ok' | 'warn' | 'bad' | 'na'
+export interface ChecklistItem {
+  key: string
+  group: string
+  label: string
+  status: ChecklistStatus
+  result: string
+  detail: string
+  action?: 'internal' | 'certs' | 'live' | 'apps' | 'proposals' | 'discovery' | 'deployments' | 'policy' | null
+}
+export interface ChecklistSummary {
+  ok: number; warn: number; bad: number; na: number; total: number; checked: number
+  percent: number | null
+  first_issue: string | null
+  first_issue_status: ChecklistStatus | null
+}
+export interface DomainChecklist {
+  items: ChecklistItem[]
+  groups: { key: string; label: string }[]
+  summary: ChecklistSummary
+  reach: { unreachable: boolean; error: string | null; checked_at: string | null; skipped?: number }
 }
 
 export interface AppDependency {
