@@ -451,7 +451,7 @@ export function MetaItem({ label, value }: { label?: string; value: ReactNode })
 // Hap şeklinde sekmeler; seçili sekme beyaz zeminli. Telefonda yatay kayar.
 export function DetailTabs<T extends string>({ value, onChange, items, scrollable }: {
   value: T; onChange: (v: T) => void; scrollable?: boolean
-  items: { value: T; label: string; icon?: ReactElement; count?: number }[]
+  items: { value: T; label: string; icon?: ReactElement; count?: number; countTone?: 'error' | 'warning' }[]
 }) {
   return (
     <Tabs value={value} onChange={(_, v: T) => onChange(v)} variant={scrollable ? 'scrollable' : 'standard'} scrollButtons={false}
@@ -472,8 +472,9 @@ export function DetailTabs<T extends string>({ value, onChange, items, scrollabl
              label={<Box component="span" sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
                {i.label}
                {i.count !== undefined && (
-                 <Box component="span" sx={{ minWidth: 20, px: 0.6, borderRadius: 999, fontSize: 11.5, lineHeight: '18px',
-                                             bgcolor: 'action.selected', color: 'text.secondary', textAlign: 'center' }}>{i.count}</Box>
+                 <Box component="span" sx={{ minWidth: 20, px: 0.6, borderRadius: 999, fontSize: 11.5, lineHeight: '18px', textAlign: 'center',
+                                             ...(i.countTone ? { bgcolor: `${i.countTone}.main`, color: `${i.countTone}.contrastText`, fontWeight: 700 }
+                                               : { bgcolor: 'action.selected', color: 'text.secondary' }) }}>{i.count}</Box>
                )}
              </Box>} />
       ))}

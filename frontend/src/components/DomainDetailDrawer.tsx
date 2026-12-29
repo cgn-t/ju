@@ -55,6 +55,8 @@ import CertificateDetailDrawer from './CertificateDetailDrawer'
 import CertificatePicker, { type PickerCert } from './CertificatePicker'
 import DomainEditPanel from './DomainEditPanel'
 import LiveExtraChecks from './LiveExtraChecks'
+import DomainChecklistTab, { useDomainChecklist } from './DomainChecklist'
+import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined'
 import AiAskButton from './AiAskButton'
 import {
   CARD_SX, CERT_TYPE_FULL, ChainArrow, ChainCertCard, DetailHeader, DetailTabs, DIALOG_BODY_SX, DIALOG_PAPER_SX, dnPart,
@@ -126,7 +128,7 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
   useEffect(() => setNameMismatch(null), [domainId])
   const [importEnvironment, setImportEnvironment] = useState('')
   const [openCertId, setOpenCertId] = useState<number | null>(null)
-  const [tab, setTab] = useState<'summary' | 'certs' | 'internal' | 'live'>('summary')
+  const [tab, setTab] = useState<'summary' | 'certs' | 'internal' | 'live' | 'checklist'>('summary')
   const [editing, setEditing] = useState(false)
   useEffect(() => { setTab('summary'); setOpenCertId(null); setEditing(false) }, [domainId])
   const theme = useTheme()
@@ -249,6 +251,16 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
     },
   })
 
+  // Kontrol Çizelgesi (v3.9.55): sekme rozetindeki kırmızı sayı için özet pencere açılınca yüklenir
+  const { data: checklist } = useDomainChecklist(domain ? domainId : null)
+  const checklistAction = (a: string) => {
+    if (a === 'internal' || a === 'certs' || a === 'live') setTab(a)
+    else if (a === 'apps') navigate('/applications')
+    else if (a === 'proposals') navigate(`/proposals?domain=${domainId}`)
+    else if (a === 'discovery') navigate('/discovery')
+    else if (a === 'deployments') navigate('/deployments')
+    else if (a === 'policy') navigate('/policy')
+  }
   const server = domain?.certificates.find((c) => c.mapping_type === 'server' && c.cert_type === 'leaf')
   const trusted = (domain?.certificates ?? []).filter((c) => c.mapping_type === 'client')
   const live = domain ? liveStatus(domain) : undefined
@@ -303,7 +315,7 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
                     Düzenle
                   </Button>
                 )}
-                {tab !== 'live' && (
+                {tab !== 'live' && tab !== 'checklist' && (
                   <Button variant="outlined" size="small" startIcon={<WifiTetheringIcon />} disabled={liveCheck.isPending}
                           onClick={() => { setTab('live'); liveCheck.mutate() }} sx={{ bgcolor: 'background.paper' }}>
                     {liveCheck.isPending ? 'Kontrol ediliyor…' : 'Şimdi Doğrula'}
@@ -317,6 +329,9 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
                 { value: 'certs', label: 'Sertifikalar', icon: <VerifiedUserOutlinedIcon />, count: domain.certificates.length },
                 { value: 'internal', label: 'Kurum İçi Bilgiler', icon: <BusinessOutlinedIcon /> },
                 { value: 'live', label: 'Canlı Doğrulama', icon: <WifiTetheringIcon /> },
+                { value: 'checklist', label: 'Kontrol Çizelgesi', icon: <FactCheckOutlinedIcon />,
+                  ...(checklist?.summary.bad ? { count: checklist.summary.bad, countTone: 'error' as const }
+                    : checklist?.summary.warn ? { count: checklist.summary.warn, countTone: 'warning' as const } : {}) },
               ]} />
             } />
           <DialogContent sx={DIALOG_BODY_SX}>
@@ -535,6 +550,11 @@ export default function DomainDetailDrawer({ domainId, onClose }: Props) {
                 <Box><Button startIcon={<EditIcon fontSize="small" />} variant="outlined" onClick={() => setEditing(true)}>Düzenle</Button></Box>
               )}
               </Stack>
+            )}
+
+            {tab === 'checklist' && (
+              <DomainChecklistTab domainId={domain.id} domainName={domain.domain} onAction={checklistAction}
+                                  onRecheck={() => liveCheck.mutate()} rechecking={liveCheck.isPending} />
             )}
 
             {tab === 'live' && (

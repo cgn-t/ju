@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload, load_only
 
 from app.api.schemas import (
+    _as_istanbul,
     ChainImportOut,
     ChainProbeCert,
     ChainProbeOut,
@@ -45,7 +46,7 @@ from app.db.models import (
     User,
 )
 from app.db.session import get_db
-from app.services import cert_parser, renewal, trust_anchors
+from app.services import cert_parser, domain_checklist, renewal, trust_anchors
 from app.services.audit import diff_fields, label_ids, log_action, snapshot
 from app.services.chain_sync import sync_domain_chain_certs
 from app.services.dependencies import fill_unwatched_dependencies
@@ -281,6 +282,10 @@ def page_domains(page: int = Query(0, ge=0), size: int = Query(50, ge=1, le=MAX_
                            TransferProposal.domain_id.in_(ids or [-1]))
                    .group_by(TransferProposal.domain_id).all()) if ids else {}
     items = [_to_out(full[i], precomputed_pending=pending.get(i, 0)) for i in ids if i in full]
+    if not all:  # Excel İndir (all=true) çizelgeyi kullanmaz; tüm domainler için hesaplamaya gerek yok
+        sums = domain_checklist.summaries(db, [full[i] for i in ids if i in full])
+        for it in items:
+            it.checklist = sums.get(it.id)
     return DomainPage(items=items, total=total, page=page, size=size, counts=counts, facets=facets)
 
 
@@ -479,6 +484,21 @@ def import_chain(request: Request, domain_id: int, supersede: bool = False,
     return ChainImportOut(created=sync.created, existing=sync.existing,
                           mapped_server=sync.mapped.get("leaf"), superseded=sync.superseded,
                           added=sync.added, removed=sync.removed, inactive=sync.inactive)
+
+
+@router.get("/{domain_id}/checklist")
+def get_domain_checklist(domain_id: int, db: Session = Depends(get_db),
+                         user: User = Depends(require_role("viewer"))):
+    """Domain Kontrol Çizelgesi (v3.9.55): kayıt, son canlı doğrulama, keşif/CT, uyum ve dağıtım
+    verisinden maddeler. Hiçbir şeyi değiştirmez, dışarıya bağlanmaz. Kapsam get_domain ile aynı."""
+    domain = _query(db).filter(Domain.id == domain_id).first()
+    scope = domain_scope_team_ids(db, user) if domain is not None else None
+    if domain is None or (scope is not None and domain.sy_team_id not in scope):
+        raise HTTPException(status_code=404, detail="Domain bulunamadı")
+    result = domain_checklist.for_domain(db, domain)
+    at = result["reach"]["checked_at"]
+    result["reach"]["checked_at"] = _as_istanbul(at) if at else None  # diğer tarihlerle aynı biçim
+    return jsonable_encoder(result)
 
 
 @router.get("/{domain_id}", response_model=DomainOut)

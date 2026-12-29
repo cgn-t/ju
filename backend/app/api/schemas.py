@@ -389,6 +389,9 @@ class DomainOut(DomainBase, ORMModel):
     live_check_at: IstanbulDateTime | None = None
     pending_proposals: int = 0  # bu domain için onay bekleyen değişiklik talebi sayısı
     can_edit: bool | None = None  # tekil GET: oturumdaki kullanıcı bu domaini düzenleyebilir mi
+    # Kontrol Çizelgesi özeti (v3.9.55): yalnız sayfalı listede dolar — {ok, warn, bad, na, total,
+    # checked, percent, first_issue, first_issue_status}
+    checklist: dict | None = None
 
 
 class MappingCreate(BaseModel):
