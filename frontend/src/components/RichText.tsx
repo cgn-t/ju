@@ -27,7 +27,7 @@ function renderNodes(nodes: RichNode[], dark: boolean): ReactNode {
 export function RichTextView({ value, empty = '—' }: { value?: string | null; empty?: ReactNode }) {
   const dark = useTheme().palette.mode === 'dark'
   if (!value) return <>{empty}</>
-  return <Box component="span" sx={{ whiteSpace: 'pre-wrap' }}>{renderNodes(parseRich(value), dark)}</Box>
+  return <Box component="span" data-i18n-skip sx={{ whiteSpace: 'pre-wrap' }}>{renderNodes(parseRich(value), dark)}</Box>
 }
 
 /** Araç çubuklu düzenleyici: Kalın, İtalik, Altı çizili, Renk, Biçimi temizle. */

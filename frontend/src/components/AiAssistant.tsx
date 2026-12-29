@@ -26,6 +26,7 @@ import AiLauncher from './AiLauncher'
 import { AiActions, AiText } from './AiMarkdown'
 import JumboAiIcon from './JumboAiIcon'
 import { BRAND_DARK } from '../theme'
+import { getLang } from '../i18n'
 
 // AI asistanı: Ayarlar > AI Asistanı açıkken her sayfanın sağ altında simge. Sohbet bu sekmede
 // (sessionStorage) tutulur; AI yalnız OKUR. Neyi görebileceğine sunucu karar verir (Ayarlar'daki
@@ -154,6 +155,7 @@ export default function AiAssistant() {
       page: location.pathname + location.search,
       ...(team ? { team } : {}),
       ...(about ? { focus: { tur: about.tur, id: about.id } } : {}),
+      ...(getLang() === 'en' ? { lang: 'en' } : {}),
     })).data,
     onSuccess: (d) => setMessages((ms) => [...ms, {
       role: 'assistant', content: d.answer, trace: d.trace,
@@ -290,7 +292,7 @@ export default function AiAssistant() {
                 <Box key={i} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
                   <Box sx={{ maxWidth: '85%', px: 1.75, py: 1, borderRadius: '14px 14px 4px 14px',
                              bgcolor: BRAND_DARK, color: '#fff', fontSize: 14.5, lineHeight: 1.5,
-                             whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                             whiteSpace: 'pre-wrap', wordBreak: 'break-word' }} data-i18n-skip>
                     {m.content}
                   </Box>
                 </Box>
@@ -304,7 +306,7 @@ export default function AiAssistant() {
                       ...(m.error
                         ? { bgcolor: 'error.main', color: '#fff', borderColor: 'error.main' }
                         : { bgcolor: 'background.paper', borderColor: 'divider' }),
-                    }}>
+                    }} data-i18n-skip>
                       <AiText text={m.content} />
                     </Box>
                     {!m.error && (

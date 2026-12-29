@@ -958,7 +958,7 @@ def _clean_history(messages: list[dict]) -> list[dict]:
 
 
 def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
-        team: str | None = None, focus: dict | None = None) -> dict:
+        team: str | None = None, focus: dict | None = None, lang: str = "tr") -> dict:
     """→ {"answer": str, "tools_used": [str], "tool_mode": bool, "learned_used": int, "trace": str}
     trace: sunucunun imzaladığı soru + araç yolu; 👍/👎 geri bildirimde geri gelir (ai_learning)."""
     cfg = get_category(db, "ai", mask_secrets=False)
@@ -985,6 +985,9 @@ def ask(db: Session, user: User, messages: list[dict], page: str | None = None,
             text += "\n" + focus_text
         block = ai_learning.prompt_block(learned if tools_on else
                                          [i for i in learned if i.get("tur") == "duzeltme"])
+        if lang == "en":   # ekran İngilizceyse cevap da İngilizce (kayıt adları, değerler olduğu gibi kalır)
+            text += ("\nThe user is using the application in English: write your whole answer in English. "
+                     "Keep record names, team names and values exactly as stored.")
         return {"role": "system", "content": text + ("\n" + block if block else "")}
 
     convo = [_system(with_tools)] + history

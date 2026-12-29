@@ -40,6 +40,7 @@ import { useAuth } from '../auth/AuthContext'
 import { BRAND_GRADIENT } from '../theme'
 import AiAssistant from '../components/AiAssistant'
 import ChangePasswordDialog from '../components/ChangePasswordDialog'
+import LanguageSwitch from '../components/LanguageSwitch'
 import { usePageAccess } from '../hooks/usePageAccess'
 import { useDiscoveredCount } from '../pages/Discovery'
 import { usePolicyViolationCount } from '../pages/Policy'
@@ -346,6 +347,10 @@ export default function AppLayout() {
           <ListItemIcon>{mode === 'dark' ? <DarkModeIcon fontSize="small" /> : <LightModeIcon fontSize="small" />}</ListItemIcon>
           <ListItemText>Koyu tema</ListItemText>
           <Switch edge="end" checked={mode === 'dark'} onChange={toggle} />
+        </MenuItem>
+        <MenuItem disableRipple sx={{ cursor: 'default', '&:hover': { bgcolor: 'transparent' } }}>
+          <ListItemText>Dil / Language</ListItemText>
+          <LanguageSwitch compact />
         </MenuItem>
         <Divider />
 
