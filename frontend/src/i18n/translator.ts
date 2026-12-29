@@ -66,6 +66,8 @@ export class Translator {
   translate(text: string): string | null {
     const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(text)!
     const core = m[2]
+    const pct = /^%(\d+(?:[.,]\d+)?)$/.exec(core)   // Türkçe yüzde biçimi: %69 → 69%
+    if (pct) return m[1] + pct[1] + '%' + m[3]
     if (!core || !/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(core)) return null
     const t = this.core(core, 0)
     return t === null || t === core ? null : m[1] + t + m[3]
@@ -86,8 +88,6 @@ export class Translator {
     const hit = this.exact.get(norm)
     if (hit !== undefined) return hit
     if (depth > 2) return null
-    const pct = /^%(\d+(?:[.,]\d+)?)$/.exec(norm)   // Türkçe yüzde biçimi: %69 → 69%
-    if (pct) return `${pct[1]}%`
     const my = MONTH_YEAR_RE.exec(norm)
     if (my) return `${TR_MONTHS_LONG[my[1]]} ${my[2]}`
     const lead = LEAD_RE.exec(norm)
