@@ -392,3 +392,15 @@ def test_extra_headers_and_url_as_is():
     assert h["Content-Type"] == "application/json" and "bozuk satır" not in h
     assert ai_assistant._endpoint(cfg) == "https://ai.kurum.local/gateway/llm/chat/completions"
     assert ai_assistant._endpoint({**cfg, "url_as_is": True}) == "https://ai.kurum.local/gateway/llm"
+
+
+# ---------------------------------------------------------------- v3.9.56: ekran dili
+def test_english_screen_asks_ai_to_answer_in_english(client, auth_headers, ai_on, monkeypatch):
+    fake = FakeAi([_text("ok"), _text("tamam")])
+    monkeypatch.setattr(ai_assistant, "_post", fake)
+    client.post("/api/ai/chat", headers=auth_headers,
+                json={"messages": [{"role": "user", "content": "x"}], "lang": "en"})
+    client.post("/api/ai/chat", headers=auth_headers,
+                json={"messages": [{"role": "user", "content": "x"}]})
+    assert "in English" in fake.bodies[0]["messages"][0]["content"]
+    assert "in English" not in fake.bodies[1]["messages"][0]["content"]

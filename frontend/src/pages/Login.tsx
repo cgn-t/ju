@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, apiErrorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
+import LanguageSwitch from '../components/LanguageSwitch'
 
 const FEATURES = [
   {
@@ -125,6 +126,7 @@ export default function Login() {
       <Box sx={{ flexGrow: 1, display: 'grid', placeItems: 'center', p: { xs: 3, sm: 5 }, position: 'relative' }}>
         <Box sx={{ position: 'absolute', inset: 0, pointerEvents: 'none',
                    background: 'radial-gradient(circle at 70% 8%, rgba(229,57,70,0.10), transparent 42%)' }} />
+        <Box sx={{ position: 'absolute', top: 16, right: 16 }}><LanguageSwitch /></Box>
         <Box sx={{ position: 'relative', width: '100%', maxWidth: 396 }}>
           {/* Mobilde marka paneli gizli → logo formun üstünde */}
           <Box sx={{ display: { xs: 'flex', md: 'none' }, flexDirection: 'column', alignItems: 'center', gap: 1, mb: 4 }}>

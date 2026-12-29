@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "i18n:eksik": "node scripts/i18n-eksik.cjs"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",
