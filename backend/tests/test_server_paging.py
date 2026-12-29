@@ -269,3 +269,22 @@ def test_application_and_discovery_pages(client, auth_headers):
     assert d.status_code == 200, d.text
     assert set(d.json()["counts"]) >= {"total", "new", "in_inventory", "adopted", "ignored"}
     assert client.get("/api/discovery/findings/counts", headers=auth_headers).status_code == 200
+
+
+def test_application_page_sort_and_all(client, auth_headers):
+    """v3.9.57: Uygulamalar listesi kolon başlığından sıralanır; Excel İndir için all=true tüm kayıtları verir."""
+    team = _sy_team(client, auth_headers, "SayfaSY57")
+    for name, srv in (("Srt57 A", "srv-c"), ("Srt57 B", "srv-a"), ("Srt57 C", "srv-b")):
+        r = client.post("/api/applications", headers=auth_headers,
+                        json={"app_name": name, "server_name": srv, "sy_team_id": team})
+        assert r.status_code == 200, r.text
+    names = lambda p: [a["app_name"] for a in client.get(  # noqa: E731
+        "/api/applications/page", headers=auth_headers, params={"q": "srt57", **p}).json()["items"]]
+    assert names({}) == ["Srt57 A", "Srt57 B", "Srt57 C"]
+    assert names({"dir": "desc"}) == ["Srt57 C", "Srt57 B", "Srt57 A"]
+    assert names({"sort": "server"}) == ["Srt57 B", "Srt57 C", "Srt57 A"]
+    assert names({"sort": "server", "dir": "desc"}) == ["Srt57 A", "Srt57 C", "Srt57 B"]
+    assert names({"sort": "bilinmeyen"}) == ["Srt57 A", "Srt57 B", "Srt57 C"]
+    body = client.get("/api/applications/page", headers=auth_headers,
+                      params={"q": "srt57", "size": 1, "all": True}).json()
+    assert body["total"] == 3 and len(body["items"]) == 3

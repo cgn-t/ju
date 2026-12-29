@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session, joinedload, load_only
 
-from app.api.paging import MAX_PAGE_SIZE, any_contains, contains, count_by, fold_search, page_slice
+from app.api.paging import (MAX_PAGE_SIZE, any_contains, contains, count_by, fold_search, page_slice,
+                            sort_rows)
 from app.core.textmatch import ci_like
 from app.api.schemas import (
     AppDependencyCreate, AppDependencyOut, ApplicationCreate, ApplicationOut, ApplicationPage,
@@ -81,15 +82,21 @@ def list_applications(search: str | None = None,
     return q.order_by(Application.app_name).offset(offset).limit(limit).all()
 
 
+_APP_SORTS = ("app", "server", "ip", "dns", "domain", "sy", "ug", "status")
+
+
 @router.get("/page", response_model=ApplicationPage)
 def page_applications(page: int = Query(0, ge=0), size: int = Query(50, ge=1, le=MAX_PAGE_SIZE),
                       q: str | None = None,
                       f_app: str | None = None, f_server: str | None = None, f_ip: str | None = None,
                       f_dns: str | None = None, f_domain: str | None = None, f_sy: str | None = None,
                       f_ug: str | None = None, f_tags: str | None = None, f_status: str | None = None,
+                      sort: str = "app", dir: str = "asc", all: bool = False,
                       db: Session = Depends(get_db), user: User = Depends(require_role("viewer"))):
     """Uygulama listesi — sunucu tarafında arama, kolon filtresi ve sayfalama. Arama list_applications
-    ile aynı alanlarda (uygulama adı, sunucu, DNS, etiket adı); kapsam (RBAC) aynı."""
+    ile aynı alanlarda (uygulama adı, sunucu, DNS, etiket adı); kapsam (RBAC) aynı.
+    sort/dir: kolon başlığına tıklayınca sıralama (v3.9.57); boş değerler her yönde sonda kalır.
+    all=true: Excel İndir için filtrelenen TÜM kayıtlar tek seferde döner."""
     base = db.query(Application).options(
         load_only(Application.id, Application.app_name, Application.server_name, Application.ip_address,
                   Application.dns, Application.status, Application.sy_team_id, Application.ug_team_id,
@@ -118,8 +125,15 @@ def page_applications(page: int = Query(0, ge=0), size: int = Query(50, ge=1, le
     if f_status in ("active", "inactive"):
         rows = [r for r in rows if r["status"] == f_status]
     rows.sort(key=lambda r: fold_search(r["app"]))
+    if sort in _APP_SORTS and sort != "app":
+        rows = sort_rows(rows, lambda r: fold_search(r[sort]), dir == "desc", empty=lambda r: not r[sort])
+    elif dir == "desc":
+        rows.reverse()
     total = len(rows)
-    chosen, page = page_slice(rows, page, size)
+    if all:
+        chosen, page, size = rows, 0, max(total, 1)
+    else:
+        chosen, page = page_slice(rows, page, size)
     ids = [r["id"] for r in chosen]
     full = {a.id: a for a in _query(db).filter(Application.id.in_(ids or [-1])).all()} if ids else {}
     return ApplicationPage(items=[full[i] for i in ids if i in full], total=total, page=page,
