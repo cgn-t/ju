@@ -86,6 +86,8 @@ export class Translator {
     const hit = this.exact.get(norm)
     if (hit !== undefined) return hit
     if (depth > 2) return null
+    const pct = /^%(\d+(?:[.,]\d+)?)$/.exec(norm)   // Türkçe yüzde biçimi: %69 → 69%
+    if (pct) return `${pct[1]}%`
     const my = MONTH_YEAR_RE.exec(norm)
     if (my) return `${TR_MONTHS_LONG[my[1]]} ${my[2]}`
     const lead = LEAD_RE.exec(norm)

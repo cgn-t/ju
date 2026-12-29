@@ -78,6 +78,7 @@ describe('Translator özel durumlar', () => {
   })
   it('ay + yıl', () => {
     expect(t2.translate('Şubat 2027')).toBe('February 2027')
+    expect(t2.translate('%69')).toBe('69%')
   })
 })
 
