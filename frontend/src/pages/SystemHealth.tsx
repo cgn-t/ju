@@ -1,4 +1,4 @@
-import { Box, Skeleton, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
+import { Box, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -6,6 +6,7 @@ import { api } from '../api/client'
 import type { HealthJob, SystemHealth as Health } from '../api/types'
 import { fmtDate, StatusPill, type Tone } from '../components/DetailCards'
 import PageHeader from '../components/PageHeader'
+import { PageSkeleton } from '../components/ListKit'
 import QueryError from '../components/QueryError'
 import { Panel } from '../components/TeamSummaryKit'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
@@ -39,7 +40,7 @@ export default function SystemHealth() {
   })
   const header = <PageHeader title="Sistem Sağlığı" subtitle="Otomatik işler, mail gönderimi ve bağlantılar tek bakışta" />
   if (isError) return <Box>{header}<QueryError error={error} onRetry={() => refetch()} /></Box>
-  if (isLoading || !data) return <Box>{header}<Skeleton variant="rounded" height={520} /></Box>
+  if (isLoading || !data) return <Box>{header}<PageSkeleton tiles={4} /></Box>
 
   const m = data.mail_week
   const miss = data.missing

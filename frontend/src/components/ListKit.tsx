@@ -3,9 +3,10 @@ import FilterAltOffIcon from '@mui/icons-material/FilterAltOff'
 import InboxOutlinedIcon from '@mui/icons-material/InboxOutlined'
 import MoreHorizIcon from '@mui/icons-material/MoreHoriz'
 import SearchIcon from '@mui/icons-material/Search'
+import TaskAltIcon from '@mui/icons-material/TaskAlt'
 import {
   Box, Button, Chip, IconButton, InputAdornment, LinearProgress, ListItemIcon, ListItemText, Menu,
-  MenuItem, Tab, Tabs, TextField, Tooltip, Typography,
+  MenuItem, Skeleton, Tab, Tabs, TextField, Tooltip, Typography,
 } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import { useState, type ReactNode } from 'react'
@@ -201,12 +202,17 @@ export function RowMenu({ items, label = 'Diğer işlemler' }: {
 }
 
 /** Boş liste görünümü: simge + başlık + kısa açıklama + isteğe bağlı aksiyon. */
-export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
+export function EmptyState({ title, hint, action, icon, positive }: {
+  title: string; hint?: string; action?: ReactNode
+  /** Varsayılan: gelen kutusu simgesi. `positive`: "sorun yok" boşluğu — yeşil onay simgesi. */
+  icon?: ReactNode; positive?: boolean
+}) {
   return (
     <Box sx={{ py: 7, px: 2, textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
-      <Box sx={{ width: 52, height: 52, borderRadius: '16px', display: 'grid', placeItems: 'center',
-                 bgcolor: 'action.hover', color: 'text.secondary' }}>
-        <InboxOutlinedIcon />
+      <Box sx={(t) => ({ width: 52, height: 52, borderRadius: '16px', display: 'grid', placeItems: 'center',
+                 bgcolor: positive ? alpha(t.palette.success.main, 0.12) : 'action.hover',
+                 color: positive ? 'success.main' : 'text.secondary' })}>
+        {icon ?? (positive ? <TaskAltIcon /> : <InboxOutlinedIcon />)}
       </Box>
       <Typography sx={{ fontWeight: 600 }}>{title}</Typography>
       {hint && <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 440 }}>{hint}</Typography>}
@@ -222,5 +228,35 @@ export function Ellipsis({ children, max = 220, secondary }: { children: ReactNo
                 title={typeof children === 'string' ? children : undefined} sx={{ maxWidth: max }}>
       {children ?? '—'}
     </Typography>
+  )
+}
+
+/** Sayfa yüklenirken tek gri kutu yerine sayfanın iskeleti: kart sırası + iki panel (biri tablo).
+ *  Yükleme bitince yerleşim kaymaz; kullanıcı neyin geleceğini görür. */
+export function PageSkeleton({ tiles = 5, panels = 2 }: { tiles?: number; panels?: number }) {
+  const card = { border: 1, borderColor: 'divider', borderRadius: 2.5, bgcolor: 'background.paper' } as const
+  return (
+    <Box aria-busy="true" aria-label="Yükleniyor…" sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
+      <Box sx={{ display: 'grid', gap: 2, gridTemplateColumns: { xs: '1fr 1fr', md: `repeat(${Math.min(tiles, 3)}, 1fr)`, lg: `repeat(${tiles}, 1fr)` } }}>
+        {Array.from({ length: tiles }, (_, i) => (
+          <Box key={i} sx={{ ...card, p: 2.25 }}>
+            <Skeleton width="60%" height={20} />
+            <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', mt: 1 }}>
+              <Skeleton width={56} height={40} />
+              <Skeleton variant="rounded" width="40%" height={28} />
+            </Box>
+            <Skeleton width="45%" height={18} sx={{ mt: 1 }} />
+          </Box>
+        ))}
+      </Box>
+      <Box sx={{ display: 'grid', gap: 2.5, gridTemplateColumns: { xs: '1fr', md: panels > 1 ? '5fr 7fr' : '1fr' } }}>
+        {Array.from({ length: panels }, (_, i) => (
+          <Box key={i} sx={{ ...card, p: 3 }}>
+            <Skeleton width={220} height={26} sx={{ mb: 2 }} />
+            {Array.from({ length: 7 }, (_, r) => <Skeleton key={r} height={36} />)}
+          </Box>
+        ))}
+      </Box>
+    </Box>
   )
 }

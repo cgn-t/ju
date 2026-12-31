@@ -1,6 +1,6 @@
 import ArrowBackIcon from '@mui/icons-material/ArrowBack'
 import {
-  Box, Button, ButtonBase, Skeleton, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
+  Box, Button, ButtonBase, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography,
 } from '@mui/material'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -10,7 +10,7 @@ import { useAuth } from '../auth/AuthContext'
 import CertificateDetailDrawer from '../components/CertificateDetailDrawer'
 import { fmtDate, StatusPill, type Tone } from '../components/DetailCards'
 import DomainDetailDrawer from '../components/DomainDetailDrawer'
-import { DaysLeftPill, EmptyState } from '../components/ListKit'
+import { DaysLeftPill, EmptyState, PageSkeleton } from '../components/ListKit'
 import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
 import { dayText, manualSub, Panel, ProposalList, SummaryTile, sumTrend, TEAM_HEALTH, TILE_GRID } from '../components/TeamSummaryKit'
@@ -42,7 +42,7 @@ export default function TeamSummary() {
     </Button>
   )
   if (isError) return <Box>{back}<QueryError error={error} onRetry={() => refetch()} /></Box>
-  if (isLoading || !data) return <Box>{back}<Skeleton variant="rounded" height={520} /></Box>
+  if (isLoading || !data) return <Box>{back}<PageSkeleton tiles={6} /></Box>
 
   const health = TEAM_HEALTH[data.status]
   const meta = [data.email ? `Ekip maili: ${data.email}` : 'Ekip maili tanımlı değil',
@@ -73,7 +73,7 @@ export default function TeamSummary() {
 
         <Panel title={`Süresi dolmuş ve ${data.expiring_soon_days} gün içinde bitecek sertifikalar`} pad={false}>
           {data.certificates_attention.length === 0 ? (
-            <EmptyState title="Yakında biten sertifika yok" hint="Bu ekibin tüm sertifikaları şu an güncel." />
+            <EmptyState positive title="Yakında biten sertifika yok" hint="Bu ekibin tüm sertifikaları şu an güncel." />
           ) : (
             <TableContainer sx={{ overflowX: 'auto' }}>
               <Table size="small" sx={{ minWidth: 820 }}>

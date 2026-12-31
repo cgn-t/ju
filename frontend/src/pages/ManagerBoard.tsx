@@ -1,11 +1,12 @@
 import DownloadIcon from '@mui/icons-material/Download'
-import { Box, Button, Skeleton, Typography } from '@mui/material'
+import { Box, Button, Typography } from '@mui/material'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import type { TeamOverview } from '../api/types'
 import { StatusPill } from '../components/DetailCards'
 import PageHeader from '../components/PageHeader'
+import { PageSkeleton } from '../components/ListKit'
 import QueryError from '../components/QueryError'
 import {
   dayText, exportTeamRows, Panel, ProposalList, SummaryTile, TEAM_HEALTH, TeamSummaryTable, TILE_GRID,
@@ -33,7 +34,7 @@ export default function ManagerBoard() {
                 )} />
   )
   if (isError) return <Box>{header}<QueryError error={error} onRetry={() => refetch()} /></Box>
-  if (isLoading || !data) return <Box>{header}<Skeleton variant="rounded" height={520} /></Box>
+  if (isLoading || !data) return <Box>{header}<PageSkeleton /></Box>
 
   const t = data.totals
   const sc = t.status_counts

@@ -255,10 +255,15 @@ export function ChecklistMini({ s }: { s?: ChecklistSummary | null }) {
           {seg(s.ok, 'ok')}{seg(s.warn, 'warn')}{seg(s.bad, 'bad')}{seg(s.na, 'na')}
         </Box>
         <Typography variant="body2" sx={{ fontWeight: 650, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{s.ok}/{s.checked}</Typography>
-        {st && <StatusIcon status={st} size={16} />}
+        {/* Uyarı yorgunluğu: listede yalnız gerçek sorun (kırmızı) simgeyle işaretlenir; "eksik bilgi"
+            türü uyarılar çubuktaki turuncu dilim ve alttaki metinle görünür, her satıra ünlem konmaz. */}
+        {st === 'bad' && <StatusIcon status={st} size={16} />}
       </Stack>
       {s.first_issue && (
-        <Typography variant="caption" color="text.secondary" noWrap component="div">{s.first_issue}</Typography>
+        <Typography variant="caption" noWrap component="div"
+                    sx={{ color: st === 'bad' ? 'error.main' : 'text.secondary', fontWeight: st === 'bad' ? 600 : 400 }}>
+          {s.first_issue}
+        </Typography>
       )}
     </Box>
   )
