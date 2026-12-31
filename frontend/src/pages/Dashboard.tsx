@@ -1,4 +1,4 @@
-import { Box, Button, Chip, Grid, Paper, Skeleton, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
+import { Box, Button, Chip, Grid, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from '@mui/material'
 import WarningAmberIcon from '@mui/icons-material/WarningAmber'
 import BusinessIcon from '@mui/icons-material/Business'
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined'
@@ -8,8 +8,11 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
-import type { DashboardData } from '../api/types'
+import type { DashboardData, TeamOverview } from '../api/types'
+import { UpcomingMonths } from '../components/TeamSummaryKit'
+import EventIcon from '@mui/icons-material/EventOutlined'
 import PageHeader from '../components/PageHeader'
+import { PageSkeleton } from '../components/ListKit'
 import QueryError from '../components/QueryError'
 import StatCard from '../components/StatCard'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
@@ -37,6 +40,12 @@ export default function Dashboard() {
     queryKey: ['dashboard'],
     queryFn: async () => (await api.get('/dashboard')).data,
   })
+  // Sol paneldeki "Önümüzdeki 90 günde bitecekler" — Genel Durum/Ekibim ile aynı veri ve önbellek
+  // (kullanıcının yetki kapsamına göre: yönetici tüm ekipler, ekip kullanıcısı kendi ekipleri)
+  const overview = useQuery<TeamOverview>({
+    queryKey: ['summary', 'teams'],
+    queryFn: async () => (await api.get('/summary/teams')).data,
+  })
 
   if (isError) {
     return (
@@ -47,7 +56,7 @@ export default function Dashboard() {
     )
   }
   if (isLoading || !data) {
-    return <Skeleton variant="rounded" height={480} />
+    return <Box><PageHeader title="Anasayfa" subtitle="Sertifika ve domain durumuna genel bakış" /><PageSkeleton /></Box>
   }
 
   return (
@@ -111,6 +120,22 @@ export default function Dashboard() {
               )
             })}
           </Box>
+          {overview.data && (
+            <Box sx={{ mt: 3.5, pt: 3, borderTop: 1, borderColor: 'divider' }}>
+              <SectionTitle icon={<EventIcon fontSize="small" />}>Önümüzdeki 90 Günde Bitecekler</SectionTitle>
+              <UpcomingMonths months={overview.data.upcoming_months} />
+              {overview.data.totals.nearest_days != null && (
+                <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+                  En yakını {overview.data.totals.nearest_days === 0 ? 'bugün' : `${overview.data.totals.nearest_days} gün sonra`}.{' '}
+                  <Box component="a" href="/certificates?f_valid=expiring"
+                       onClick={(e: React.MouseEvent) => { e.preventDefault(); navigate('/certificates?f_valid=expiring') }}
+                       sx={{ color: 'primary.main', fontWeight: 600 }}>
+                    Yakında bitecekleri göster
+                  </Box>
+                </Typography>
+              )}
+            </Box>
+          )}
         </Paper>
       </Grid>
 

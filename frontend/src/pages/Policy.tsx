@@ -148,7 +148,8 @@ export default function Policy() {
         ) : isLoading ? (
           <Box sx={{ p: 2 }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} height={48} />)}</Box>
         ) : items.length === 0 ? (
-          <EmptyState title={(data?.non_compliant ?? 0) === 0 ? 'Tüm sertifikalar politikaya uyumlu' : 'Bu filtreye uyan ihlal yok'}
+          <EmptyState positive={(data?.non_compliant ?? 0) === 0}
+                      title={(data?.non_compliant ?? 0) === 0 ? 'Tüm sertifikalar politikaya uyumlu' : 'Bu filtreye uyan ihlal yok'}
                       hint={filtered ? 'Filtreleri değiştirerek diğer ihlalleri görebilirsiniz.' : undefined} />
         ) : (
           <TableContainer sx={{ overflowX: 'auto' }}>

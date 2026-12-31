@@ -636,7 +636,11 @@ export default function Certificates() {
           </TableContainer>
         </>
       ) : chainGroups.length === 0 ? (
-        <EmptyState title={search || cf.anyActive ? 'Filtreyle eşleşen sertifika yok' : 'Henüz sertifika eklenmemiş — "Yeni Ekle" ile başlayın'} />
+        <EmptyState title={search || cf.anyActive ? 'Filtreyle eşleşen sertifika yok' : 'Henüz sertifika eklenmemiş'}
+                    hint={search || cf.anyActive ? 'Aramayı veya sütun filtrelerini değiştirmeyi deneyin.'
+                      : 'Yeni Ekle ile PEM/PFX yükleyin ya da Vault\'tan Senkronize Et ile içeri alın.'}
+                    action={search || cf.anyActive
+                      ? <Button size="small" onClick={() => { setSearch(''); cf.clearAll() }}>Filtreleri temizle</Button> : undefined} />
       ) : (
         // Kart görünümü — paneller yüksekliğe göre dengeli kolonlara dağıtılır (ölü boşluk yok)
         <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', p: 1.5, bgcolor: 'background.default' }}>
