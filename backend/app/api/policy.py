@@ -53,7 +53,7 @@ def policy_counts(db: Session = Depends(get_db), _: User = Depends(require_page_
     result = policy.evaluate_inventory(db)
     return PolicyCountsOut(
         enabled=bool(config.get("enabled")), total_evaluated=result["total_evaluated"],
-        compliant=result["compliant"], non_compliant=len(result["violations"]),
+        compliant=result["compliant"], non_compliant=len(result["violations"]), trends=result["trends"],
         rule_counts=result["rule_counts"])
 
 
@@ -99,7 +99,7 @@ def policy_violations_page(
     page_rows, page = page_slice(rows, page, size)
     return PolicyViolationPage(
         enabled=bool(config.get("enabled")), total_evaluated=result["total_evaluated"],
-        compliant=result["compliant"], non_compliant=len(result["violations"]),
+        compliant=result["compliant"], non_compliant=len(result["violations"]), trends=result["trends"],
         rule_counts=result["rule_counts"], severity_counts=severity_counts,
         items=[_violation_out(c, v) for c, v in page_rows], total=total, page=page, size=size)
 

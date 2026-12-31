@@ -364,7 +364,7 @@ export default function ProposalReviewDrawer({ proposal, group, onClose, onDecid
                     : <Chip size="small" variant="outlined" color="warning" label="sahipsiz" sx={{ height: 20 }} />}
                 </Box>
               </Box>
-              <IconButton size="small" onClick={onClose}><CloseIcon fontSize="small" /></IconButton>
+              <IconButton size="small" onClick={onClose} aria-label="Kapat"><CloseIcon fontSize="small" /></IconButton>
             </Box>
           </Box>
 

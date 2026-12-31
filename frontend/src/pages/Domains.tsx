@@ -358,11 +358,13 @@ export default function Domains() {
           <TableContainer sx={{ overflowX: 'auto' }}>
             <Table size="small" sx={{ minWidth: 1000, tableLayout: 'fixed' }}>
               <colgroup>
-                <col style={{ width: '20%' }} />
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '10%' }} />
+                {/* UG sütunu dardı: başlığın huni simgesi bir sonraki sütunun başına kayıyor, ekip adı
+                    "İnternet Şu..." diye kesiliyordu → genişlik Domain/Server sütunlarından alındı. */}
                 <col style={{ width: '18%' }} />
-                <col style={{ width: '9%' }} />
+                <col style={{ width: '12%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '16%' }} />
+                <col style={{ width: '10%' }} />
                 <col style={{ width: '17%' }} />
                 <col style={{ width: '13%' }} />
                 <col style={{ width: 52 }} />

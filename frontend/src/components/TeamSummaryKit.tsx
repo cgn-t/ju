@@ -3,11 +3,13 @@ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined'
 import {
   Box, ButtonBase, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tooltip, Typography,
 } from '@mui/material'
-import { alpha } from '@mui/material/styles'
+import { alpha, useTheme } from '@mui/material/styles'
 import type { ReactNode } from 'react'
 import type { SummaryProposal, TeamHealth, TeamSummaryRow } from '../api/types'
 import { exportSheet } from '../utils/exportSheet'
 import { CARD_SX, StatusPill, type Tone } from './DetailCards'
+import Sparkline from './Sparkline'
+import { TrendDelta } from './StatCard'
 import { EmptyState } from './ListKit'
 
 export const TEAM_HEALTH: Record<TeamHealth, { label: string; tone: Tone; hint: string }> = {
@@ -31,19 +33,42 @@ export const manualSub = (certs: number, domains: number) =>
 export const dayText = (d?: number | null) => (d === null || d === undefined ? '—' : d === 0 ? 'bugün' : `${d} gün`)
 
 /** Özet kutusu: büyük sayı + kısa açıklama; tıklanırsa ilgili listeye götürür. */
-export function SummaryTile({ label, value, sub, tone = 'default', onClick }: {
+/** İki trend serisini gün gün toplar (ör. sertifika + manuel bitiş tarihli domain). */
+export function sumTrend(a?: number[], b?: number[]): number[] | undefined {
+  if (!a) return b
+  if (!b) return a
+  return a.map((x, i) => x + (b[i] ?? 0))
+}
+
+export function SummaryTile({ label, value, sub, tone = 'default', onClick, trend, goodWhenUp = true }: {
   label: string; value: ReactNode; sub?: string; tone?: Tone; onClick?: () => void
+  /** 14 günlük trend (son = bugün): sayının yanında çizgi + 14 günlük değişim */
+  trend?: number[]; goodWhenUp?: boolean
 }) {
+  const theme = useTheme()
+  const lineColor = tone === 'default' ? theme.palette.primary.main : theme.palette[tone].main
   return (
     <ButtonBase component="div" disabled={!onClick} onClick={onClick}
                 sx={(t) => ({ ...CARD_SX, p: 2, display: 'block', textAlign: 'left', height: '100%',
                       transition: 'border-color 150ms, transform 150ms',
                       '&:hover': onClick ? { borderColor: alpha(t.palette.primary.main, 0.45), transform: 'translateY(-1px)' } : undefined })}>
       <Typography variant="body2" color="text.secondary">{label}</Typography>
-      <Typography sx={(t) => ({ fontSize: 30, fontWeight: 800, lineHeight: 1.15, mt: 0.5, letterSpacing: '-0.02em',
-                         color: tone === 'default' ? 'text.primary' : t.palette.mode === 'dark' ? t.palette[tone].light : t.palette[tone].dark })}>
-        {value}
-      </Typography>
+      <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1, mt: 0.5 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, minWidth: 0 }}>
+          <Typography sx={(t) => ({ fontSize: 30, fontWeight: 800, lineHeight: 1.15, letterSpacing: '-0.02em',
+                             fontVariantNumeric: 'tabular-nums',
+                             color: tone === 'default' ? 'text.primary' : t.palette.mode === 'dark' ? t.palette[tone].light : t.palette[tone].dark })}>
+            {value}
+          </Typography>
+          {trend && trend.length > 1 && <TrendDelta trend={trend} goodWhenUp={goodWhenUp} />}
+        </Box>
+        {trend && trend.length > 1 && (
+          <Box sx={{ flexShrink: 0, width: '42%', maxWidth: 110, mb: 0.5, '& svg': { width: '100%' } }}
+               title="Son 14 gün">
+            <Sparkline data={trend} color={lineColor} height={30} />
+          </Box>
+        )}
+      </Box>
       {sub && <Typography variant="caption" color="text.secondary">{sub}</Typography>}
     </ButtonBase>
   )

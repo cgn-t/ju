@@ -15,12 +15,10 @@ import StatCard from '../components/StatCard'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { daysLeftColor } from '../theme'
 
-const TILE_COLORS = ['#42a5f5', '#ffca28', '#ffa726', '#ef5350', '#ab47bc', '#26c6da', '#66bb6a', '#ec407a']
-
 function SectionTitle({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
   return (
-    <Typography variant="subtitle2" sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2.5,
-                color: 'text.secondary', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+    <Typography component="h2" sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2,
+                fontSize: 16, fontWeight: 700, color: 'text.primary' }}>
       {icon}{children}
     </Typography>
   )
@@ -59,24 +57,25 @@ export default function Dashboard() {
       <Grid size={{ xs: 12 }}>
         <Grid container spacing={2}>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<BusinessIcon fontSize="large" />} label="Toplam Domain" value={data.total_domains} color="#42a5f5"
+            <StatCard icon={<BusinessIcon fontSize="large" />} label="Toplam Domain" value={data.total_domains} color="#42a5f5" trend={data.trends?.total_domains}
                       onClick={() => navigate('/domains')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Domain" value={data.expired_domains} color="#ef5350"
+            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Domain" value={data.expired_domains} color="#ef5350" trend={data.trends?.expired_domains} goodWhenUp={false}
+                      alert={data.expired_domains > 0}
                       onClick={() => navigate('/domains')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Geçerli Domain" value={data.valid_domains} color="#66bb6a"
+            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Geçerli Domain" value={data.valid_domains} color="#66bb6a" trend={data.trends?.valid_domains}
                       onClick={() => navigate('/domains')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Toplam Sertifika" value={data.total_certificates} color="#ab47bc"
+            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Toplam Sertifika" value={data.total_certificates} color="#ab47bc" trend={data.trends?.total_certificates}
                       onClick={() => navigate('/certificates')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Sertifika" value={data.expired_certificates}
-                      color="#ef5350" onClick={() => navigate('/certificates')} />
+            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Sertifika" value={data.expired_certificates} trend={data.trends?.expired_certificates} goodWhenUp={false}
+                      color="#ef5350" alert={data.expired_certificates > 0} onClick={() => navigate('/certificates')} />
           </Grid>
         </Grid>
       </Grid>
@@ -84,29 +83,33 @@ export default function Dashboard() {
       <Grid size={{ xs: 12, md: 5 }}>
         <Paper variant="outlined" sx={{ p: 3, height: '100%' }}>
           <SectionTitle icon={<GroupsOutlinedIcon fontSize="small" />}>SY Bazında Domain Adetleri</SectionTitle>
-          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
-            {data.sy_domain_counts.length === 0 && (
-              <Typography color="text.secondary">Henüz SY takımı atanmış domain yok</Typography>
-            )}
-            {data.sy_domain_counts.map((item, i) => (
-              <Paper
-                key={item.team}
-                variant="outlined"
-                onClick={() => navigate(`/domains?sy=${encodeURIComponent(item.team)}`)}
-                title={`${item.team} domainlerini görüntüle`}
-                sx={{
-                  px: 2.5, py: 1.5, textAlign: 'center', minWidth: 84, cursor: 'pointer',
-                  borderColor: TILE_COLORS[i % TILE_COLORS.length],
-                  boxShadow: `0 0 12px ${TILE_COLORS[i % TILE_COLORS.length]}33`,
-                  '&:hover': { bgcolor: 'action.hover' },
-                }}
-              >
-                <Typography variant="h5" sx={{ color: TILE_COLORS[i % TILE_COLORS.length] }}>
-                  {item.count}
-                </Typography>
-                <Typography variant="caption" color="text.secondary">{item.team}</Typography>
-              </Paper>
-            ))}
+          {data.sy_domain_counts.length === 0 && (
+            <Typography color="text.secondary">Henüz SY takımı atanmış domain yok</Typography>
+          )}
+          {/* Takımlar adet sırasına göre; çubuk boyu en kalabalık takıma göre orantılı. Satıra tıklayınca
+              o takımın domainleri açılır (önceki renkli kutucuklarla aynı bilgi ve davranış). */}
+          <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 0.5 }}>
+            {[...data.sy_domain_counts].sort((a, b) => b.count - a.count).map((item) => {
+              const max = Math.max(...data.sy_domain_counts.map((x) => x.count), 1)
+              return (
+                <Box component="li" key={item.team}
+                     onClick={() => navigate(`/domains?sy=${encodeURIComponent(item.team)}`)}
+                     role="link" tabIndex={0}
+                     onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/domains?sy=${encodeURIComponent(item.team)}`) }}
+                     title={`${item.team} domainlerini görüntüle`}
+                     sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 44px', alignItems: 'center',
+                           columnGap: 1.5, rowGap: 0.75, px: 1.25, py: 1, borderRadius: 1.5, cursor: 'pointer',
+                           '&:hover': { bgcolor: 'action.hover' } }}>
+                  <Typography variant="body2" noWrap sx={{ fontWeight: 600 }}>{item.team}</Typography>
+                  <Typography variant="body2" align="right" sx={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                    {item.count}
+                  </Typography>
+                  <Box sx={{ gridColumn: '1 / -1', height: 6, borderRadius: 3, bgcolor: 'action.hover', overflow: 'hidden' }}>
+                    <Box sx={{ width: `${(item.count / max) * 100}%`, height: '100%', borderRadius: 3, bgcolor: 'primary.main' }} />
+                  </Box>
+                </Box>
+              )
+            })}
           </Box>
         </Paper>
       </Grid>
@@ -121,10 +124,10 @@ export default function Dashboard() {
             <TableHead>
               <TableRow>
                 <TableCell>Sertifika</TableCell>
-                <TableCell>SerialNumber</TableCell>
+                <TableCell>Bitiş (ValidTo)</TableCell>
                 <TableCell>Domainler</TableCell>
                 <TableCell>SY</TableCell>
-                <TableCell align="right">ValidTo</TableCell>
+                <TableCell>SerialNumber</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -142,9 +145,15 @@ export default function Dashboard() {
                              title={cert.name}>
                     {cert.name}
                   </TableCell>
-                  <TableCell title={cert.serial_number ?? ''}
-                             sx={{ fontFamily: 'monospace', fontSize: 12, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {cert.serial_number}
+                  <TableCell>
+                    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, whiteSpace: 'nowrap' }}>
+                      {cert.valid_to ? new Date(cert.valid_to).toLocaleDateString('tr-TR') : '—'}
+                      {cert.days_left !== null && cert.days_left !== undefined && (
+                        <Chip size="small" color={daysLeftColor(cert.days_left)}
+                              label={cert.days_left < 0 ? 'Doldu' : `${cert.days_left}g`}
+                              variant={cert.days_left <= 30 ? 'filled' : 'outlined'} />
+                      )}
+                    </Box>
                   </TableCell>
                   <TableCell title={cert.domains || ''}
                              sx={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -154,14 +163,9 @@ export default function Dashboard() {
                              sx={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {cert.sy_teams || '—'}
                   </TableCell>
-                  <TableCell align="right">
-                    <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 1, whiteSpace: 'nowrap' }}>
-                      {cert.valid_to ? new Date(cert.valid_to).toLocaleDateString('tr-TR') : '—'}
-                      {cert.days_left !== null && cert.days_left !== undefined && cert.days_left <= 30 && (
-                        <Chip size="small" color={daysLeftColor(cert.days_left)}
-                              label={cert.days_left < 0 ? 'Doldu' : `${cert.days_left}g`} />
-                      )}
-                    </Box>
+                  <TableCell title={cert.serial_number ?? ''}
+                             sx={{ fontFamily: 'monospace', fontSize: 12, maxWidth: 120, color: 'text.secondary', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {cert.serial_number}
                   </TableCell>
                 </TableRow>
               ))}

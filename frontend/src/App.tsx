@@ -1,7 +1,7 @@
 import { CssBaseline, ThemeProvider } from '@mui/material'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SnackbarProvider } from 'notistack'
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useEffect, useContext, useMemo, useState, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { AuthProvider, useAuth } from './auth/AuthContext'
 import NoTeamScreen from './components/NoTeamScreen'
@@ -101,6 +101,10 @@ export default function App() {
     (localStorage.getItem('jumbo_theme') as ThemeMode) || 'light',
   )
   const theme = useMemo(() => createAppTheme(mode), [mode])
+  // Tarayıcı çubuğu (mobil) ve sistem kaydırma çubukları seçili temaya uysun
+  useEffect(() => {
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme.palette.background.default)
+  }, [theme])
   const toggle = () => {
     const next: ThemeMode = mode === 'dark' ? 'light' : 'dark'
     localStorage.setItem('jumbo_theme', next)

@@ -22,7 +22,9 @@ export function createAppTheme(mode: ThemeMode) {
   return createTheme({
     palette: {
       mode,
-      primary: { main: '#e53946' },
+      // Açık temada kırmızı yazı/çerçeve açık zeminde WCAG AA (4.5:1) altında kalıyordu (3.9:1) →
+      // açık temada bir ton koyu kırmızı. Koyu tema aynı kalır.
+      primary: { main: mode === 'dark' ? '#e53946' : '#c62a37' },
       secondary: { main: '#7c4dff' },
       ...(mode === 'dark'
         ? { background: { default: '#101418', paper: '#181d23' } }
@@ -54,7 +56,16 @@ export function createAppTheme(mode: ThemeMode) {
         styleOverrides: {
           // Dikey kaydırma çubuğu belirince/kaybolunca sayfa yatay kaymasın: gutter'ı sürekli ayır.
           // (ör. "Pasifleri göster" ile satır artınca scrollbar çıkıp içeriği yana itmiyor.)
-          html: { scrollbarGutter: 'stable' },
+          // color-scheme: koyu temada tarayıcının kendi kaydırma çubukları, tarih seçicileri vb. de koyu olsun
+          html: { scrollbarGutter: 'stable', colorScheme: mode },
+          // "Hareketi azalt" sistem ayarı açıksa tüm geçiş ve animasyonlar anında biter
+          '@media (prefers-reduced-motion: reduce)': {
+            '*, *::before, *::after': { animationDuration: '0.01ms !important', animationIterationCount: '1 !important',
+                                        transitionDuration: '0.01ms !important', scrollBehavior: 'auto !important' },
+          },
+          // Klavye ile gezinirken odak her yerde aynı, görünür halka (fareyle tıklamada çıkmaz)
+          ':focus-visible': { outline: `2px solid ${mode === 'dark' ? '#ff6b76' : '#c62a37'}`, outlineOffset: 2 },
+          '::selection': { backgroundColor: mode === 'dark' ? 'rgba(229,57,70,0.35)' : 'rgba(198,42,55,0.18)' },
           'input:-webkit-autofill, input:-webkit-autofill:hover, input:-webkit-autofill:focus, input:-webkit-autofill:active': {
             WebkitBoxShadow: `0 0 0 1000px ${mode === 'dark' ? '#101418' : '#f4f6f8'} inset !important`,
             WebkitTextFillColor: `${mode === 'dark' ? '#fff' : 'rgba(0,0,0,0.87)'} !important`,
@@ -64,6 +75,8 @@ export function createAppTheme(mode: ThemeMode) {
         },
       },
       MuiPaper: { styleOverrides: { root: { backgroundImage: 'none' } } },
+      // Detay pencereleri/çekmeceler içinde kaydırma sona gelince arkadaki sayfa kaymasın
+      MuiDrawer: { styleOverrides: { paper: { overscrollBehavior: 'contain' } } },
       // Çok satırlı alanlar (Notlar/Bilgi/PEM …): sabit yükseklikte kalır (rows), içerik taşınca
       // KUTU İÇİNDE kaydırılır — form aşağı itilip diğer alanlar gözden kaçmaz. Kullanıcı isterse
       // sağ-alt köşedeki tutamaçtan dikey büyütebilir.
@@ -82,7 +95,8 @@ export function createAppTheme(mode: ThemeMode) {
             paddingTop: 9, paddingBottom: 9, whiteSpace: 'nowrap',
           },
           sizeSmall: { paddingTop: 9, paddingBottom: 9, paddingLeft: 12, paddingRight: 12, '&:first-of-type': { paddingLeft: 16 }, '&:last-of-type': { paddingRight: 16 } },
-          body: { borderColor: mode === 'dark' ? 'rgba(255,255,255,0.07)' : '#eef0f3' },
+          // Tarih/sayı sütunları alt alta hizalı okunsun (tabular rakamlar)
+          body: { borderColor: mode === 'dark' ? 'rgba(255,255,255,0.07)' : '#eef0f3', fontVariantNumeric: 'tabular-nums' },
         },
       },
       MuiTableRow: {
@@ -101,7 +115,7 @@ export function createAppTheme(mode: ThemeMode) {
         styleOverrides: {
           // MUI, başlığı takip eden içerikte paddingTop:0 uygular → ilk satırdaki outlined
           // etiket üstten kırpılır. Üst boşluğu geri veriyoruz (tüm dialoglar için tek düzeltme).
-          root: { '.MuiDialogTitle-root + &': { paddingTop: 16 } },
+          root: { overscrollBehavior: 'contain', '.MuiDialogTitle-root + &': { paddingTop: 16 } },
         },
       },
     },
@@ -151,8 +165,9 @@ export function mappingTypeLabel(mappingType: string | null | undefined): string
   }
 }
 
-export function environmentColor(environment: string | null | undefined): 'error' | 'default' {
-  return environment === 'prod' ? 'error' : 'default'
+// Kırmızı yalnız "sorun" (süresi dolmuş, hata) için ayrıldı; Prod artık nötr ama vurgulu çip.
+export function environmentColor(_environment: string | null | undefined): 'default' {
+  return 'default'
 }
 
 export const nodeColors: Record<string, string> = {

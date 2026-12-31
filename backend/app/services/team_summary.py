@@ -23,6 +23,7 @@ from app.db.models import (
 )
 from app.services.policy import RULE_LABELS, evaluate_certificate, get_config
 from app.services.settings_service import get_category
+from app.services.trends import existed, series, trend_days
 
 # Ekip durumu: sıralamada önce 'critical'
 STATUS_RANK = {"critical": 0, "warning": 1, "ok": 2}
@@ -62,14 +63,14 @@ class _Inventory:
         team_by_name = {t.name: t.id for t in self.teams.values()}
         self.domains = db.query(Domain).options(load_only(
             Domain.id, Domain.domain, Domain.sy_team_id, Domain.live_check_status,
-            Domain.live_check_at, Domain.expire_date)).all()
+            Domain.live_check_at, Domain.expire_date, Domain.created_at)).all()
         self.domain_by_id = {d.id: d for d in self.domains}
         has_pem = case((Certificate.pem_certificate.is_(None), 0), else_=1)
         rows = (db.query(Certificate, has_pem)
                 .options(load_only(Certificate.id, Certificate.name, Certificate.cert_type,
                                    Certificate.issuer, Certificate.public_key_type, Certificate.key_size,
                                    Certificate.signature_hash, Certificate.valid_from,
-                                   Certificate.valid_to, Certificate.creator))
+                                   Certificate.valid_to, Certificate.creator, Certificate.created_at))
                 .filter(Certificate.is_active == True).all())  # noqa: E712 (MSSQL uyumu)
         self.certs = {c.id: c for c, _ in rows}
         self.cert_has_pem = {c.id: bool(p) for c, p in rows}
@@ -98,6 +99,13 @@ class _Inventory:
             self.cert_teams[cid] = owners
         policy_cfg = get_config(db)
         self.violations = {cid: v for cid, c in self.certs.items() if (v := evaluate_certificate(c, policy_cfg))}
+        # Trend için: bugün bekleyenler + son 14 günde karara bağlananlar (o günlerde bekliyorlardı)
+        self.trend_days = trend_days(self.now)
+        self.proposal_history = (db.query(TransferProposal.sy_team_id, TransferProposal.created_at,
+                                          TransferProposal.decided_at, TransferProposal.status)
+                                 .filter((TransferProposal.status == "pending")
+                                         | (TransferProposal.decided_at >= self.trend_days[0] - timedelta(days=1)))
+                                 .all())
         self.pending = (db.query(TransferProposal)
                         .filter(TransferProposal.status == "pending")
                         .order_by(TransferProposal.created_at.asc()).all())
@@ -144,6 +152,42 @@ class _Inventory:
         if team_ids is None:
             return list(self.pending)
         return [p for p in self.pending if p.sy_team_id in team_ids]
+
+
+def _trends(inv: _Inventory, cert_ids: set[int], domains: list[Domain], team_ids: set[int] | None) -> dict:
+    """Özet kartlarının 14 günlük trendleri (bkz. services/trends). Canlı doğrulama ve eksik bilgi
+    için geçmiş tutulmadığından onların trendi yoktur."""
+    days, soon = inv.trend_days, timedelta(days=inv.soon)
+    certs = [inv.certs[c] for c in cert_ids]
+    manual = [d for d in domains if d.expire_date and d.id not in inv.domain_has_server_leaf]
+
+    def c_expired(c, d):
+        return existed(c.created_at, d) and c.valid_to is not None and c.valid_to < d
+
+    def c_soon(c, d):
+        return existed(c.created_at, d) and c.valid_to is not None and d <= c.valid_to <= d + soon
+
+    def m_expired(x, d):
+        return existed(x.created_at, d) and x.expire_date < d
+
+    def m_soon(x, d):
+        return existed(x.created_at, d) and d <= x.expire_date <= d + soon
+
+    def pending(p, d):
+        return (team_ids is None or p.sy_team_id in team_ids) and existed(p.created_at, d) \
+            and (p.decided_at is None or p.decided_at > d) and (p.status == "pending" or p.decided_at is not None)
+
+    return {
+        "domains": series(days, domains, lambda x, d: existed(x.created_at, d)),
+        "certificates": series(days, certs, lambda c, d: existed(c.created_at, d)),
+        "expired": series(days, certs, c_expired),
+        "expiring_soon": series(days, certs, c_soon),
+        "manual_expired": series(days, manual, m_expired),
+        "manual_expiring_soon": series(days, manual, m_soon),
+        "pending_proposals": series(days, inv.proposal_history, pending),
+        "policy_violations": series(days, [c for c in certs if c.id in inv.violations],
+                                    lambda c, d: existed(c.created_at, d)),
+    }
 
 
 def _age_days(dt, now) -> int | None:
@@ -265,6 +309,7 @@ def overview(db: Session, scope: set[int] | None) -> dict:
             "missing_info": sum(missing.values()),
             "missing_detail": missing,
             "status_counts": {s: sum(1 for r in rows if r["status"] == s) for s in STATUS_RANK},
+            "trends": _trends(inv, cert_ids, domains, scope),
         },
         "teams": rows,
         "upcoming_months": [{"month": k, "count": v} for k, v in sorted(months.items())],
@@ -338,6 +383,7 @@ def team_detail(db: Session, team_id: int) -> dict | None:
     return {
         **row,
         "expiring_soon_days": inv.soon,
+        "trends": _trends(inv, cert_ids, domains, ids),
         "certificates_attention": [cert_out(c) for c in urgent],
         "pending": [_proposal_out(p, inv) for p in inv.team_pending(ids)],
         "attention": attention,

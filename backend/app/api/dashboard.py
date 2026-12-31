@@ -16,12 +16,40 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.services.settings_service import get_category
+from app.services.trends import existed, series, trend_days
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
 
 def _days_left(valid_to: datetime | None) -> int | None:
     return (valid_to - utcnow()).days if valid_to else None
+
+
+def _trends(db: Session, scoped, now: datetime) -> dict[str, list[int]]:
+    """KPI kartlarındaki 14 günlük trend çizgileri (bkz. services/trends). Sayımlar kartlardaki
+    kurallarla aynı kapsamda (domain = kullanıcının gördüğü domainler, sertifika = aktif envanter)."""
+    days = trend_days(now)
+    dom_rows = scoped(db.query(Domain.id, Domain.created_at)).all()
+    # domain → bağlı sertifikaların en erken bitişi (kartla aynı kural: herhangi bir bağlı sertifika dolmuşsa)
+    dom_exp = dict(scoped(
+        db.query(Domain.id, func.min(Certificate.valid_to))
+        .join(CertificateDomainMap, CertificateDomainMap.domain_id == Domain.id)
+        .join(Certificate, Certificate.id == CertificateDomainMap.certificate_id)
+        .group_by(Domain.id)
+    ).all())
+    cert_rows = (db.query(Certificate.created_at, Certificate.valid_to)
+                 .filter(Certificate.is_active == True).all())  # noqa: E712
+    dom_expired = lambda r, d: existed(r[1], d) and dom_exp.get(r[0]) is not None and dom_exp[r[0]] < d  # noqa: E731
+    total_d = series(days, dom_rows, lambda r, d: existed(r[1], d))
+    exp_d = series(days, dom_rows, dom_expired)
+    return {
+        "total_domains": total_d,
+        "expired_domains": exp_d,
+        "valid_domains": [t - e for t, e in zip(total_d, exp_d)],
+        "total_certificates": series(days, cert_rows, lambda r, d: existed(r[0], d)),
+        "expired_certificates": series(days, cert_rows,
+                                       lambda r, d: existed(r[0], d) and r[1] is not None and r[1] < d),
+    }
 
 
 @router.get("/dashboard", response_model=DashboardOut)
@@ -76,7 +104,10 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(require_role("
             domains=", ".join(d.domain for d in domains),
         ))
 
+    trends = _trends(db, scoped, now)
+
     return DashboardOut(
+        trends=trends,
         total_domains=total_domains,
         expired_domains=expired_domains,
         valid_domains=total_domains - expired_domains,

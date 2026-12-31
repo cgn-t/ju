@@ -119,6 +119,8 @@ export interface PolicyReport {
 
 export interface PolicyCounts {
   enabled: boolean
+  /** 14 günlük kart trendleri: anahtar → eskiden yeniye 14 değer (son = bugün) */
+  trends?: Record<string, number[]>
   total_evaluated: number
   compliant: number
   non_compliant: number
@@ -393,6 +395,8 @@ export interface DashboardData {
   total_certificates: number
   expired_certificates: number
   sy_domain_counts: { team: string; count: number }[]
+  /** Son 14 günün değerleri (eskiden yeniye) — KPI kartlarındaki trend çizgisi */
+  trends?: Record<'total_domains' | 'expired_domains' | 'valid_domains' | 'total_certificates' | 'expired_certificates', number[]>
   expiring_certificates: {
     certificate_id: number
     name: string
@@ -715,7 +719,7 @@ export interface CertificatePage extends PageMeta {
   groups: Record<string, CertificateGroupStat>
 }
 export interface ApplicationPage extends PageMeta { items: Application[] }
-export interface DiscoveryPage extends PageMeta { items: DiscoveredCertificate[]; has_ct: boolean }
+export interface DiscoveryPage extends PageMeta { items: DiscoveredCertificate[]; has_ct: boolean; trends?: Record<string, number[]> }
 export interface ProposalPage extends PageMeta { items: TransferProposal[]; domain_name?: string | null }
 
 /** Profil sayfası: kullanıcının LDAP/AD kaydı (GET /auth/me/directory, /users/{id}/directory). */
@@ -805,6 +809,8 @@ export interface TeamOverview {
     missing_info: number
     missing_detail: MissingDetail
     status_counts: Record<TeamHealth, number>
+    /** 14 günlük kart trendleri: anahtar → eskiden yeniye 14 değer (son = bugün) */
+    trends?: Record<string, number[]>
   }
   teams: TeamSummaryRow[]
   upcoming_months: { month: string; count: number }[]
@@ -830,6 +836,8 @@ export interface TeamAttentionItem {
 }
 export interface TeamDetail extends TeamSummaryRow {
   expiring_soon_days: number
+  /** 14 günlük kart trendleri: anahtar → eskiden yeniye 14 değer (son = bugün) */
+  trends?: Record<string, number[]>
   certificates_attention: TeamAttentionCert[]
   pending: SummaryProposal[]
   attention: TeamAttentionItem[]

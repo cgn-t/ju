@@ -13,7 +13,7 @@ import DomainDetailDrawer from '../components/DomainDetailDrawer'
 import { DaysLeftPill, EmptyState } from '../components/ListKit'
 import PageHeader from '../components/PageHeader'
 import QueryError from '../components/QueryError'
-import { dayText, manualSub, Panel, ProposalList, SummaryTile, TEAM_HEALTH, TILE_GRID } from '../components/TeamSummaryKit'
+import { dayText, manualSub, Panel, ProposalList, SummaryTile, sumTrend, TEAM_HEALTH, TILE_GRID } from '../components/TeamSummaryKit'
 import { useDocumentTitle } from '../hooks/useDocumentTitle'
 import { useUrlId } from '../hooks/useUrlState'
 
@@ -54,16 +54,19 @@ export default function TeamSummary() {
                   actions={<StatusPill tone={health.tone} label={health.label} />} />
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
         <Box sx={{ ...TILE_GRID, gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(3, 1fr)', lg: 'repeat(6, 1fr)' } }}>
-          <SummaryTile label="Domain" value={data.domains} />
-          <SummaryTile label="Aktif sertifika" value={data.certificates} />
+          <SummaryTile label="Domain" value={data.domains} trend={data.trends?.domains} />
+          <SummaryTile label="Aktif sertifika" value={data.certificates} trend={data.trends?.certificates} />
           <SummaryTile label="Süresi dolmuş" value={data.expired + (data.manual_expired ?? 0)}
                        tone={data.expired + (data.manual_expired ?? 0) ? 'error' : 'default'}
+                       trend={sumTrend(data.trends?.expired, data.trends?.manual_expired)} goodWhenUp={false}
                        sub={data.manual_expired ? manualSub(data.expired, data.manual_expired) : undefined} />
           <SummaryTile label={`${data.expiring_soon_days} gün içinde`} value={data.expiring_soon + (data.manual_expiring_soon ?? 0)}
                        tone={data.expiring_soon + (data.manual_expiring_soon ?? 0) ? 'warning' : 'default'}
+                       trend={sumTrend(data.trends?.expiring_soon, data.trends?.manual_expiring_soon)} goodWhenUp={false}
                        sub={data.manual_expiring_soon ? manualSub(data.expiring_soon, data.manual_expiring_soon)
                          : data.nearest_days !== null && data.nearest_days !== undefined ? `En yakını ${dayText(data.nearest_days)} sonra` : undefined} />
           <SummaryTile label="Bekleyen talep" value={data.pending_proposals} tone={data.pending_proposals ? 'info' : 'default'}
+                       trend={data.trends?.pending_proposals} goodWhenUp={false}
                        onClick={() => navigate(`/proposals?sy=${data.team_id}`)} />
           <SummaryTile label="EŞLEŞMİYOR" value={data.live_problems} tone={data.live_problems ? 'error' : 'default'} sub="domain" />
         </Box>
