@@ -608,7 +608,8 @@ export default function Certificates() {
                   <TableCell>
                     <Typography variant="body2"
                                 sx={{ whiteSpace: 'nowrap', fontWeight: cert.environment === 'prod' ? 600 : 400,
-                                      color: cert.environment === 'prod' ? 'error.main' : cert.environment ? 'text.primary' : 'text.disabled' }}>
+                                      // Kırmızı "sorun" rengi; Prod kalın yazıyla ayrışır
+                                      color: cert.environment === 'prod' ? 'text.primary' : cert.environment ? 'text.secondary' : 'text.disabled' }}>
                       {cert.environment ? environmentLabel(cert.environment) : '—'}
                     </Typography>
                   </TableCell>
