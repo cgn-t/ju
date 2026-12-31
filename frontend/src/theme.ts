@@ -56,7 +56,13 @@ export function createAppTheme(mode: ThemeMode) {
         styleOverrides: {
           // Dikey kaydırma çubuğu belirince/kaybolunca sayfa yatay kaymasın: gutter'ı sürekli ayır.
           // (ör. "Pasifleri göster" ile satır artınca scrollbar çıkıp içeriği yana itmiyor.)
-          html: { scrollbarGutter: 'stable' },
+          // color-scheme: koyu temada tarayıcının kendi kaydırma çubukları, tarih seçicileri vb. de koyu olsun
+          html: { scrollbarGutter: 'stable', colorScheme: mode },
+          // "Hareketi azalt" sistem ayarı açıksa tüm geçiş ve animasyonlar anında biter
+          '@media (prefers-reduced-motion: reduce)': {
+            '*, *::before, *::after': { animationDuration: '0.01ms !important', animationIterationCount: '1 !important',
+                                        transitionDuration: '0.01ms !important', scrollBehavior: 'auto !important' },
+          },
           // Klavye ile gezinirken odak her yerde aynı, görünür halka (fareyle tıklamada çıkmaz)
           ':focus-visible': { outline: `2px solid ${mode === 'dark' ? '#ff6b76' : '#c62a37'}`, outlineOffset: 2 },
           '::selection': { backgroundColor: mode === 'dark' ? 'rgba(229,57,70,0.35)' : 'rgba(198,42,55,0.18)' },
@@ -69,6 +75,8 @@ export function createAppTheme(mode: ThemeMode) {
         },
       },
       MuiPaper: { styleOverrides: { root: { backgroundImage: 'none' } } },
+      // Detay pencereleri/çekmeceler içinde kaydırma sona gelince arkadaki sayfa kaymasın
+      MuiDrawer: { styleOverrides: { paper: { overscrollBehavior: 'contain' } } },
       // Çok satırlı alanlar (Notlar/Bilgi/PEM …): sabit yükseklikte kalır (rows), içerik taşınca
       // KUTU İÇİNDE kaydırılır — form aşağı itilip diğer alanlar gözden kaçmaz. Kullanıcı isterse
       // sağ-alt köşedeki tutamaçtan dikey büyütebilir.
@@ -107,7 +115,7 @@ export function createAppTheme(mode: ThemeMode) {
         styleOverrides: {
           // MUI, başlığı takip eden içerikte paddingTop:0 uygular → ilk satırdaki outlined
           // etiket üstten kırpılır. Üst boşluğu geri veriyoruz (tüm dialoglar için tek düzeltme).
-          root: { '.MuiDialogTitle-root + &': { paddingTop: 16 } },
+          root: { overscrollBehavior: 'contain', '.MuiDialogTitle-root + &': { paddingTop: 16 } },
         },
       },
     },

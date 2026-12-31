@@ -305,14 +305,15 @@ export default function Discovery() {
 }
 
 // Aksiyon ikonu (kayma önleyici nowrap kutuda) — küçük IconButton sarmalayıcı
-function IconAction({ color, onClick, disabled, children }: {
+// ...rest: sarmalayan Tooltip'in verdiği aria-label/ref/olaylar düğmeye ulaşsın (ekran okuyucu adı)
+function IconAction({ color, onClick, disabled, children, ...rest }: {
   color: 'info' | 'success' | 'warning' | 'error'
   onClick: () => void
   disabled?: boolean
   children: ReactNode
-}) {
+} & Record<string, unknown>) {
   return (
-    <IconButton size="small" color={color} onClick={onClick} disabled={disabled}>
+    <IconButton {...rest} size="small" color={color} onClick={onClick} disabled={disabled}>
       {children}
     </IconButton>
   )

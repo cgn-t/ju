@@ -1,11 +1,16 @@
+import NorthEastIcon from '@mui/icons-material/NorthEast'
+import SouthEastIcon from '@mui/icons-material/SouthEast'
 import { Box, Paper, Typography } from '@mui/material'
 import { alpha } from '@mui/material/styles'
 import type { ReactNode } from 'react'
+import Sparkline from './Sparkline'
 
-/** Kurumsal KPI kartı: solda tint'li ikon kutusu, kalın değer + tek satır etiket.
- *  `alert`: sorun sayısı (ör. süresi dolmuş) 0'dan büyükse kart o rengin açık tonuyla dolar
- *  ve çerçevesi renklenir — durum rengi yalnız anlam taşıdığında görünür. `hint`: alt bilgi satırı. */
-export default function StatCard({ icon, label, value, color, onClick, alert, hint }: {
+/** Kurumsal KPI kartı: ikon + etiket, büyük değer, isteğe bağlı 14 günlük trend çizgisi ve değişim.
+ *  `alert`: sorun sayısı (ör. süresi dolmuş) 0'dan büyükse kart o rengin açık tonuyla dolar.
+ *  `trend`: eskiden yeniye günlük değerler (son = bugün); değişim = bugün − ilk gün.
+ *  `goodWhenUp=false`: artış kötü (süresi dolmuş) → artış kırmızı, azalış yeşil.
+ *  `hint`: trend yoksa alt bilgi satırı. */
+export default function StatCard({ icon, label, value, color, onClick, alert, hint, trend, goodWhenUp = true }: {
   icon?: ReactNode
   label: string
   value: number | string
@@ -13,45 +18,65 @@ export default function StatCard({ icon, label, value, color, onClick, alert, hi
   onClick?: () => void
   alert?: boolean
   hint?: string
+  trend?: number[]
+  goodWhenUp?: boolean
 }) {
+  const delta = trend && trend.length > 1 ? trend[trend.length - 1] - trend[0] : undefined
+  const good = delta === undefined || delta === 0 ? null : (delta > 0) === goodWhenUp
   return (
     <Paper
       variant="outlined" onClick={onClick}
+      role={onClick ? 'button' : undefined} tabIndex={onClick ? 0 : undefined}
+      onKeyDown={(e) => { if (onClick && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onClick() } }}
       sx={{
-        p: 2.25, display: 'flex', alignItems: 'center', gap: 2, height: '100%',
+        p: 2.25, height: '100%', minWidth: 0, display: 'flex', flexDirection: 'column',
         cursor: onClick ? 'pointer' : 'default',
         ...(alert && { bgcolor: alpha(color, 0.07), borderColor: alpha(color, 0.55) }),
         transition: 'border-color .15s ease, transform .15s ease, box-shadow .15s ease',
         ...(onClick && {
-          '&:hover': {
+          '&:hover, &:focus-visible': {
             borderColor: color, transform: 'translateY(-2px)',
-            boxShadow: `0 6px 20px ${alpha(color, 0.18)}`,
+            boxShadow: `0 10px 24px -10px ${alpha(color, 0.45)}`,
           },
         }),
       }}
     >
-      {icon && (
-        <Box sx={{ flexShrink: 0, width: 46, height: 46, borderRadius: 2.5, display: 'grid',
-                   placeItems: 'center', color: alert ? '#fff' : color,
-                   bgcolor: alert ? color : alpha(color, 0.14) }}>
-          {icon}
-        </Box>
-      )}
-      <Box sx={{ minWidth: 0 }}>
-        <Typography variant="body2" color="text.secondary" title={label}
-                    sx={{ fontWeight: 600, mb: 0.25, lineHeight: 1.3 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, mb: 1.25, minWidth: 0 }}>
+        {icon && (
+          <Box sx={{ flexShrink: 0, width: 30, height: 30, borderRadius: 2, display: 'grid', placeItems: 'center',
+                     color: alert ? '#fff' : color, bgcolor: alert ? color : alpha(color, 0.14), '& svg': { fontSize: 18 } }}>
+            {icon}
+          </Box>
+        )}
+        <Typography variant="body2" color="text.secondary" title={label} sx={{ fontWeight: 600, lineHeight: 1.25 }}>
           {label}
         </Typography>
-        <Typography sx={{ fontWeight: 700, fontSize: 30, lineHeight: 1.1, letterSpacing: '-0.02em',
-                          fontVariantNumeric: 'tabular-nums',
-                          color: alert ? color : icon ? 'text.primary' : color }}>
+      </Box>
+      <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 1, mt: 'auto' }}>
+        <Typography sx={{ fontWeight: 700, fontSize: 32, lineHeight: 1, letterSpacing: '-0.03em',
+                          fontVariantNumeric: 'tabular-nums', color: alert ? color : 'text.primary' }}>
           {value}
         </Typography>
-        {hint && (
-          <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block', mt: 0.25 }}>
-            {hint}
-          </Typography>
+        {trend && trend.length > 1 && (
+          <Box sx={{ flexShrink: 0, width: '48%', maxWidth: 120, '& svg': { width: '100%' } }}>
+            <Sparkline data={trend} color={color} />
+          </Box>
         )}
+      </Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 1.25, minHeight: 20, minWidth: 0 }}>
+        {delta !== undefined && (
+          <Box component="span" sx={(t) => ({
+            display: 'inline-flex', alignItems: 'center', gap: 0.25, px: 0.6, height: 20, borderRadius: 1.25,
+            fontSize: 12, fontWeight: 700, flexShrink: 0, fontVariantNumeric: 'tabular-nums',
+            color: good === null ? 'text.secondary' : good ? 'success.main' : 'error.main',
+            bgcolor: good === null ? 'action.hover' : alpha(good ? t.palette.success.main : t.palette.error.main, 0.12) })}>
+            {delta > 0 ? <NorthEastIcon sx={{ fontSize: 12 }} /> : delta < 0 ? <SouthEastIcon sx={{ fontSize: 12 }} /> : null}
+            {delta > 0 ? '+' : ''}{delta}
+          </Box>
+        )}
+        <Typography variant="caption" color="text.secondary" noWrap>
+          {delta !== undefined ? (hint ? `son 14 gün · ${hint}` : 'son 14 gün') : hint}
+        </Typography>
       </Box>
     </Paper>
   )

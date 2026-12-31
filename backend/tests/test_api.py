@@ -515,3 +515,12 @@ def test_search_by_ski(client, auth_headers):
     hits = client.get("/api/certificates", headers=auth_headers,
                       params={"search": fragment}).json()
     assert leaf["id"] in {c["id"] for c in hits}
+
+
+def test_dashboard_trends_14_days(client, auth_headers):
+    """KPI trend çizgileri: her kart için 14 gün, son değer kartın kendi sayısına eşit."""
+    d = client.get("/api/dashboard", headers=auth_headers).json()
+    t = d["trends"]
+    for key in ("total_domains", "expired_domains", "valid_domains", "total_certificates", "expired_certificates"):
+        assert len(t[key]) == 14
+        assert t[key][-1] == d[key]

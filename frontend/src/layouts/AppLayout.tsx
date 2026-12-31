@@ -30,7 +30,9 @@ import {
   Tooltip, Typography,
 } from '@mui/material'
 import { useQuery } from '@tanstack/react-query'
-import { Fragment, useState, type ComponentType } from 'react'
+import { Fragment, useEffect, useState, type ComponentType } from 'react'
+import SearchIcon from '@mui/icons-material/Search'
+import CommandPalette, { IS_MAC, Kbd } from '../components/CommandPalette'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
 import { useAiStatus } from '../hooks/useAiStatus'
@@ -175,6 +177,22 @@ export default function AppLayout() {
     .map((e) => (isGroup(e) ? { ...e, items: e.items.filter((i) => canSee(i.to)) } : e))
     .filter((e) => (isGroup(e) ? e.items.length > 0 : canSee(e.to)))
 
+  // ⌘K / Ctrl+K hızlı arama (her sayfada). Yalnız menüde görünen sayfalar listelenir.
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen((o) => !o) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const palettePages = [{ to: '/', label: 'Anasayfa' },
+    ...navEntries.flatMap((e) => (isGroup(e) ? e.items : [e])).filter((i) => !i.href)]
+    .map((i) => {
+      const Icon = NAV_ICONS[i.to]
+      return { to: i.to, label: i.label, icon: Icon ? <Icon fontSize="small" /> : undefined }
+    })
+
   // Sol menü içeriği: masaüstünde kalıcı kenar çubuğu, mobilde (xs) açılır çekmece olarak kullanılır.
   // `compact` = daraltılmış masaüstü görünümü (yalnız simgeler; ad tooltip'te).
   const navItem = (item: NavLink, compact: boolean, nested = false) => {
@@ -241,6 +259,25 @@ export default function AppLayout() {
         </Tooltip>
       </Box>
       <Divider sx={{ borderColor: 'rgba(255,255,255,0.10)' }} />
+      {/* Hızlı arama düğmesi: kısayolu da öğretir */}
+      <Tooltip title={compact ? `Ara (${IS_MAC ? '⌘' : 'Ctrl+'}K)` : ''} placement="right">
+        <ButtonBase onClick={() => { setDrawerOpen(false); setPaletteOpen(true) }} aria-label="Hızlı arama"
+                    sx={{ mx: 1.5, mt: 1.5, mb: 0.5, px: compact ? 0 : 1.25, height: 38, borderRadius: 2,
+                          justifyContent: compact ? 'center' : 'flex-start', gap: 1,
+                          color: 'rgba(255,255,255,0.8)', bgcolor: 'rgba(255,255,255,0.08)',
+                          border: '1px solid rgba(255,255,255,0.12)',
+                          '&:hover': { bgcolor: 'rgba(255,255,255,0.14)', color: '#fff' } }}>
+          <SearchIcon fontSize="small" />
+          {!compact && (
+            <>
+              <Typography variant="body2" sx={{ flexGrow: 1, textAlign: 'left', fontWeight: 500 }}>Ara…</Typography>
+              <Box sx={{ display: 'flex', gap: 0.5, '& kbd': { bgcolor: 'rgba(255,255,255,0.1)', borderColor: 'rgba(255,255,255,0.2)', color: 'rgba(255,255,255,0.85)' } }}>
+                <Kbd>{IS_MAC ? '⌘' : 'Ctrl'}</Kbd><Kbd>K</Kbd>
+              </Box>
+            </>
+          )}
+        </ButtonBase>
+      </Tooltip>
       <List sx={{ py: 1, flexGrow: 1, overflowY: 'auto', overflowX: 'hidden' }}>
         {navEntries.map((entry) => {
           if (!isGroup(entry)) return navItem(entry, compact)
@@ -389,6 +426,7 @@ export default function AppLayout() {
       </Box>
       <AiAssistant />
       <ChangePasswordDialog open={pwOpen} onClose={() => setPwOpen(false)} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} pages={palettePages} onToggleTheme={toggle} />
     </Box>
   )
 }

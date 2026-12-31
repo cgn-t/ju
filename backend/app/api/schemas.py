@@ -746,6 +746,9 @@ class DashboardOut(BaseModel):
     expired_certificates: int = 0
     sy_domain_counts: list[TeamDomainCount]
     expiring_certificates: list[ExpiringCert]
+    # Son 14 günün gün sonu değerleri (eskiden yeniye, son eleman = bugün). Bugünkü kayıtlardan
+    # geriye doğru hesaplanır (ayrı geçmiş tablosu yok): kart anahtarı → 14 sayı.
+    trends: dict[str, list[int]] = {}
 
 
 class MapNode(BaseModel):

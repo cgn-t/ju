@@ -57,26 +57,25 @@ export default function Dashboard() {
       <Grid size={{ xs: 12 }}>
         <Grid container spacing={2}>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<BusinessIcon fontSize="large" />} label="Toplam Domain" value={data.total_domains} color="#42a5f5"
+            <StatCard icon={<BusinessIcon fontSize="large" />} label="Toplam Domain" value={data.total_domains} color="#42a5f5" trend={data.trends?.total_domains}
                       onClick={() => navigate('/domains')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Domain" value={data.expired_domains} color="#ef5350"
-                      alert={data.expired_domains > 0} hint={data.expired_domains > 0 ? 'Hemen ilgilenilmeli' : 'Sorun yok'}
+            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Domain" value={data.expired_domains} color="#ef5350" trend={data.trends?.expired_domains} goodWhenUp={false}
+                      alert={data.expired_domains > 0}
                       onClick={() => navigate('/domains')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Geçerli Domain" value={data.valid_domains} color="#66bb6a"
+            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Geçerli Domain" value={data.valid_domains} color="#66bb6a" trend={data.trends?.valid_domains}
                       onClick={() => navigate('/domains')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Toplam Sertifika" value={data.total_certificates} color="#ab47bc"
+            <StatCard icon={<VerifiedIcon fontSize="large" />} label="Toplam Sertifika" value={data.total_certificates} color="#ab47bc" trend={data.trends?.total_certificates}
                       onClick={() => navigate('/certificates')} />
           </Grid>
           <Grid size={{ xs: 6, md: 'grow' }}>
-            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Sertifika" value={data.expired_certificates}
-                      color="#ef5350" alert={data.expired_certificates > 0}
-                      hint={data.expired_certificates > 0 ? 'Hemen ilgilenilmeli' : 'Sorun yok'} onClick={() => navigate('/certificates')} />
+            <StatCard icon={<ErrorOutlineIcon fontSize="large" />} label="Süresi Dolmuş Sertifika" value={data.expired_certificates} trend={data.trends?.expired_certificates} goodWhenUp={false}
+                      color="#ef5350" alert={data.expired_certificates > 0} onClick={() => navigate('/certificates')} />
           </Grid>
         </Grid>
       </Grid>
@@ -95,6 +94,8 @@ export default function Dashboard() {
               return (
                 <Box component="li" key={item.team}
                      onClick={() => navigate(`/domains?sy=${encodeURIComponent(item.team)}`)}
+                     role="link" tabIndex={0}
+                     onKeyDown={(e) => { if (e.key === 'Enter') navigate(`/domains?sy=${encodeURIComponent(item.team)}`) }}
                      title={`${item.team} domainlerini görüntüle`}
                      sx={{ display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 44px', alignItems: 'center',
                            columnGap: 1.5, rowGap: 0.75, px: 1.25, py: 1, borderRadius: 1.5, cursor: 'pointer',

@@ -393,6 +393,8 @@ export interface DashboardData {
   total_certificates: number
   expired_certificates: number
   sy_domain_counts: { team: string; count: number }[]
+  /** Son 14 günün değerleri (eskiden yeniye) — KPI kartlarındaki trend çizgisi */
+  trends?: Record<'total_domains' | 'expired_domains' | 'valid_domains' | 'total_certificates' | 'expired_certificates', number[]>
   expiring_certificates: {
     certificate_id: number
     name: string

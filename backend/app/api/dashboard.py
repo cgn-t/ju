@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta
 from app.core.timeutil import utcnow
 
 from fastapi import APIRouter, Depends, Query
@@ -22,6 +22,43 @@ router = APIRouter(prefix="/api", tags=["dashboard"])
 
 def _days_left(valid_to: datetime | None) -> int | None:
     return (valid_to - utcnow()).days if valid_to else None
+
+
+TREND_DAYS = 14
+
+
+def _trends(db: Session, scoped, now: datetime) -> dict[str, list[int]]:
+    """KPI kartlarındaki 14 günlük trend çizgileri. Geçmiş anlık görüntü tablosu olmadığından
+    bugünkü kayıtlardan geriye hesaplanır: o gün var olan (created_at ≤ gün) kayıtlar ve o gün
+    itibarıyla süresi dolmuş olanlar (valid_to < gün). Sayımlar kartlardaki kurallarla aynı kapsamda
+    (domain = kullanıcının gördüğü domainler, sertifika = aktif envanter)."""
+    days = [now.replace(hour=23, minute=59, second=59) - timedelta(days=TREND_DAYS - 1 - i)
+            for i in range(TREND_DAYS)]
+    days[-1] = now
+    dom_rows = scoped(db.query(Domain.id, Domain.created_at)).all()
+    # domain → bağlı sertifikaların en erken bitişi (kartla aynı kural: herhangi bir bağlı sertifika dolmuşsa)
+    exp_rows = scoped(
+        db.query(Domain.id, func.min(Certificate.valid_to))
+        .join(CertificateDomainMap, CertificateDomainMap.domain_id == Domain.id)
+        .join(Certificate, Certificate.id == CertificateDomainMap.certificate_id)
+        .group_by(Domain.id)
+    ).all()
+    dom_exp = {i: v for i, v in exp_rows if v is not None}
+    cert_rows = (db.query(Certificate.created_at, Certificate.valid_to)
+                 .filter(Certificate.is_active == True).all())
+    out: dict[str, list[int]] = {k: [] for k in
+                                 ("total_domains", "expired_domains", "valid_domains",
+                                  "total_certificates", "expired_certificates")}
+    for d in days:
+        doms = [i for i, c in dom_rows if c is None or c <= d]
+        exp = sum(1 for i in doms if i in dom_exp and dom_exp[i] < d)
+        out["total_domains"].append(len(doms))
+        out["expired_domains"].append(exp)
+        out["valid_domains"].append(len(doms) - exp)
+        certs = [v for c, v in cert_rows if c is None or c <= d]
+        out["total_certificates"].append(len(certs))
+        out["expired_certificates"].append(sum(1 for v in certs if v is not None and v < d))
+    return out
 
 
 @router.get("/dashboard", response_model=DashboardOut)
@@ -76,7 +113,10 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(require_role("
             domains=", ".join(d.domain for d in domains),
         ))
 
+    trends = _trends(db, scoped, now)
+
     return DashboardOut(
+        trends=trends,
         total_domains=total_domains,
         expired_domains=expired_domains,
         valid_domains=total_domains - expired_domains,
