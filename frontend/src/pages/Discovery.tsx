@@ -172,19 +172,19 @@ export default function Discovery() {
 
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<InventoryIcon />} label="Toplam Bulgu" value={counts.total} color="#607d8b"
+          <StatCard icon={<InventoryIcon />} label="Toplam Bulgu" value={counts.total} trend={data?.trends?.total} color="#607d8b"
                     onClick={() => setFilter(null)} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<WarningAmberIcon />} label="Bilinmeyen (shadow)" value={counts.new} color="#f57c00"
+          <StatCard icon={<WarningAmberIcon />} label="Bilinmeyen (shadow)" value={counts.new} trend={data?.trends?.new} goodWhenUp={false} color="#f57c00"
                     onClick={() => setFilter('new')} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<TaskAltIcon />} label="Envanterde" value={counts.in_inventory} color="#2e7d32"
+          <StatCard icon={<TaskAltIcon />} label="Envanterde" value={counts.in_inventory} trend={data?.trends?.in_inventory} color="#2e7d32"
                     onClick={() => setFilter('in_inventory')} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<PlaylistAddCheckIcon />} label="Envantere Alınan" value={counts.adopted} color="#1565c0"
+          <StatCard icon={<PlaylistAddCheckIcon />} label="Envantere Alınan" value={counts.adopted} trend={data?.trends?.adopted} color="#1565c0"
                     onClick={() => setFilter('adopted')} />
         </Grid>
       </Grid>

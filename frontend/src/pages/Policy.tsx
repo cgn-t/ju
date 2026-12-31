@@ -89,17 +89,20 @@ export default function Policy() {
 
       <Grid container spacing={2} sx={{ mb: 2 }}>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<RuleIcon />} label="Değerlendirilen" value={(data?.total_evaluated ?? 0).toLocaleString('tr-TR')} color="#607d8b" />
+          <StatCard icon={<RuleIcon />} label="Değerlendirilen" value={(data?.total_evaluated ?? 0).toLocaleString('tr-TR')} color="#607d8b"
+                    trend={data?.trends?.total_evaluated} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<CheckCircleIcon />} label="Uyumlu" value={(data?.compliant ?? 0).toLocaleString('tr-TR')} color="#2e7d32" />
+          <StatCard icon={<CheckCircleIcon />} label="Uyumlu" value={(data?.compliant ?? 0).toLocaleString('tr-TR')} color="#2e7d32"
+                    trend={data?.trends?.compliant} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
           <StatCard icon={<GppMaybeIcon />} label="Uyumsuz" value={(data?.non_compliant ?? 0).toLocaleString('tr-TR')} color="#c62828"
+                    trend={data?.trends?.non_compliant} goodWhenUp={false} alert={(data?.non_compliant ?? 0) > 0}
                     onClick={() => { setRule(''); setSeverity('') }} />
         </Grid>
         <Grid size={{ xs: 6, md: 3 }}>
-          <StatCard icon={<PercentIcon />} label="Uyum Oranı" value={`%${ratio}`} color="#1565c0" />
+          <StatCard icon={<PercentIcon />} label="Uyum Oranı" value={`%${ratio}`} color="#1565c0" trend={data?.trends?.ratio} />
         </Grid>
       </Grid>
 

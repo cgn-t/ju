@@ -524,3 +524,17 @@ def test_dashboard_trends_14_days(client, auth_headers):
     for key in ("total_domains", "expired_domains", "valid_domains", "total_certificates", "expired_certificates"):
         assert len(t[key]) == 14
         assert t[key][-1] == d[key]
+
+
+def test_summary_policy_discovery_trends_end_with_card_values(client, auth_headers):
+    """Genel Durum/Ekibim, Uyum ve Keşif kart trendleri: 14 gün, son değer = kartın kendi sayısı."""
+    t = client.get("/api/summary/teams", headers=auth_headers).json()["totals"]
+    for key in ("domains", "certificates", "expired", "expiring_soon", "manual_expired",
+                "manual_expiring_soon", "pending_proposals", "policy_violations"):
+        assert len(t["trends"][key]) == 14 and t["trends"][key][-1] == t[key]
+    p = client.get("/api/policy/counts", headers=auth_headers).json()
+    for key in ("total_evaluated", "compliant", "non_compliant"):
+        assert p["trends"][key][-1] == p[key]
+    d = client.get("/api/discovery/findings/page", headers=auth_headers).json()
+    for key in ("total", "new", "in_inventory", "adopted"):
+        assert d["trends"][key][-1] == d["counts"][key]

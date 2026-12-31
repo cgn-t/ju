@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from app.core.timeutil import utcnow
 
 from fastapi import APIRouter, Depends, Query
@@ -16,6 +16,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.services.settings_service import get_category
+from app.services.trends import existed, series, trend_days
 
 router = APIRouter(prefix="/api", tags=["dashboard"])
 
@@ -24,41 +25,31 @@ def _days_left(valid_to: datetime | None) -> int | None:
     return (valid_to - utcnow()).days if valid_to else None
 
 
-TREND_DAYS = 14
-
-
 def _trends(db: Session, scoped, now: datetime) -> dict[str, list[int]]:
-    """KPI kartlarındaki 14 günlük trend çizgileri. Geçmiş anlık görüntü tablosu olmadığından
-    bugünkü kayıtlardan geriye hesaplanır: o gün var olan (created_at ≤ gün) kayıtlar ve o gün
-    itibarıyla süresi dolmuş olanlar (valid_to < gün). Sayımlar kartlardaki kurallarla aynı kapsamda
-    (domain = kullanıcının gördüğü domainler, sertifika = aktif envanter)."""
-    days = [now.replace(hour=23, minute=59, second=59) - timedelta(days=TREND_DAYS - 1 - i)
-            for i in range(TREND_DAYS)]
-    days[-1] = now
+    """KPI kartlarındaki 14 günlük trend çizgileri (bkz. services/trends). Sayımlar kartlardaki
+    kurallarla aynı kapsamda (domain = kullanıcının gördüğü domainler, sertifika = aktif envanter)."""
+    days = trend_days(now)
     dom_rows = scoped(db.query(Domain.id, Domain.created_at)).all()
     # domain → bağlı sertifikaların en erken bitişi (kartla aynı kural: herhangi bir bağlı sertifika dolmuşsa)
-    exp_rows = scoped(
+    dom_exp = dict(scoped(
         db.query(Domain.id, func.min(Certificate.valid_to))
         .join(CertificateDomainMap, CertificateDomainMap.domain_id == Domain.id)
         .join(Certificate, Certificate.id == CertificateDomainMap.certificate_id)
         .group_by(Domain.id)
-    ).all()
-    dom_exp = {i: v for i, v in exp_rows if v is not None}
+    ).all())
     cert_rows = (db.query(Certificate.created_at, Certificate.valid_to)
-                 .filter(Certificate.is_active == True).all())
-    out: dict[str, list[int]] = {k: [] for k in
-                                 ("total_domains", "expired_domains", "valid_domains",
-                                  "total_certificates", "expired_certificates")}
-    for d in days:
-        doms = [i for i, c in dom_rows if c is None or c <= d]
-        exp = sum(1 for i in doms if i in dom_exp and dom_exp[i] < d)
-        out["total_domains"].append(len(doms))
-        out["expired_domains"].append(exp)
-        out["valid_domains"].append(len(doms) - exp)
-        certs = [v for c, v in cert_rows if c is None or c <= d]
-        out["total_certificates"].append(len(certs))
-        out["expired_certificates"].append(sum(1 for v in certs if v is not None and v < d))
-    return out
+                 .filter(Certificate.is_active == True).all())  # noqa: E712
+    dom_expired = lambda r, d: existed(r[1], d) and dom_exp.get(r[0]) is not None and dom_exp[r[0]] < d  # noqa: E731
+    total_d = series(days, dom_rows, lambda r, d: existed(r[1], d))
+    exp_d = series(days, dom_rows, dom_expired)
+    return {
+        "total_domains": total_d,
+        "expired_domains": exp_d,
+        "valid_domains": [t - e for t, e in zip(total_d, exp_d)],
+        "total_certificates": series(days, cert_rows, lambda r, d: existed(r[0], d)),
+        "expired_certificates": series(days, cert_rows,
+                                       lambda r, d: existed(r[0], d) and r[1] is not None and r[1] < d),
+    }
 
 
 @router.get("/dashboard", response_model=DashboardOut)

@@ -5,6 +5,22 @@ import { alpha } from '@mui/material/styles'
 import type { ReactNode } from 'react'
 import Sparkline from './Sparkline'
 
+/** 14 günlük değişim rozeti: ↗ +3 (yeşil/kırmızı, goodWhenUp'a göre); değişim yoksa "0". */
+export function TrendDelta({ trend, goodWhenUp = true }: { trend: number[]; goodWhenUp?: boolean }) {
+  const delta = trend[trend.length - 1] - trend[0]
+  const good = delta === 0 ? null : (delta > 0) === goodWhenUp
+  return (
+    <Box component="span" title="Son 14 günde değişim" sx={(t) => ({
+      display: 'inline-flex', alignItems: 'center', gap: 0.25, px: 0.6, height: 20, borderRadius: 1.25,
+      fontSize: 12, fontWeight: 700, flexShrink: 0, fontVariantNumeric: 'tabular-nums',
+      color: good === null ? 'text.secondary' : good ? 'success.main' : 'error.main',
+      bgcolor: good === null ? 'action.hover' : alpha(good ? t.palette.success.main : t.palette.error.main, 0.12) })}>
+      {delta > 0 ? <NorthEastIcon sx={{ fontSize: 12 }} /> : delta < 0 ? <SouthEastIcon sx={{ fontSize: 12 }} /> : null}
+      {delta > 0 ? '+' : ''}{delta}
+    </Box>
+  )
+}
+
 /** Kurumsal KPI kartı: ikon + etiket, büyük değer, isteğe bağlı 14 günlük trend çizgisi ve değişim.
  *  `alert`: sorun sayısı (ör. süresi dolmuş) 0'dan büyükse kart o rengin açık tonuyla dolar.
  *  `trend`: eskiden yeniye günlük değerler (son = bugün); değişim = bugün − ilk gün.
@@ -22,7 +38,6 @@ export default function StatCard({ icon, label, value, color, onClick, alert, hi
   goodWhenUp?: boolean
 }) {
   const delta = trend && trend.length > 1 ? trend[trend.length - 1] - trend[0] : undefined
-  const good = delta === undefined || delta === 0 ? null : (delta > 0) === goodWhenUp
   return (
     <Paper
       variant="outlined" onClick={onClick}
@@ -64,16 +79,7 @@ export default function StatCard({ icon, label, value, color, onClick, alert, hi
         )}
       </Box>
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, mt: 1.25, minHeight: 20, minWidth: 0 }}>
-        {delta !== undefined && (
-          <Box component="span" sx={(t) => ({
-            display: 'inline-flex', alignItems: 'center', gap: 0.25, px: 0.6, height: 20, borderRadius: 1.25,
-            fontSize: 12, fontWeight: 700, flexShrink: 0, fontVariantNumeric: 'tabular-nums',
-            color: good === null ? 'text.secondary' : good ? 'success.main' : 'error.main',
-            bgcolor: good === null ? 'action.hover' : alpha(good ? t.palette.success.main : t.palette.error.main, 0.12) })}>
-            {delta > 0 ? <NorthEastIcon sx={{ fontSize: 12 }} /> : delta < 0 ? <SouthEastIcon sx={{ fontSize: 12 }} /> : null}
-            {delta > 0 ? '+' : ''}{delta}
-          </Box>
-        )}
+        {trend && trend.length > 1 && <TrendDelta trend={trend} goodWhenUp={goodWhenUp} />}
         <Typography variant="caption" color="text.secondary" noWrap>
           {delta !== undefined ? (hint ? `son 14 gün · ${hint}` : 'son 14 gün') : hint}
         </Typography>

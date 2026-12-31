@@ -12,6 +12,7 @@ Certificate'e yazılır; null (kontrol edilmemiş) alan İHLAL SAYILMAZ.
 
 from sqlalchemy.orm import load_only
 
+from app.core.timeutil import utcnow
 from app.core.textmatch import fold
 from app.db.models import Certificate
 from app.services.settings_service import get_category
@@ -91,7 +92,8 @@ def evaluate_inventory(db) -> dict:
     certs = (db.query(Certificate)
              .options(load_only(Certificate.id, Certificate.name, Certificate.cert_type,
                                 Certificate.issuer, Certificate.public_key_type, Certificate.key_size,
-                                Certificate.signature_hash, Certificate.valid_from, Certificate.valid_to))
+                                Certificate.signature_hash, Certificate.valid_from, Certificate.valid_to,
+                                Certificate.created_at))
              .filter(Certificate.is_active == True)  # noqa: E712 (MSSQL uyumu)
              .order_by(Certificate.valid_to.asc()).all())
     out_violations: list[tuple[Certificate, list[dict]]] = []
@@ -106,7 +108,17 @@ def evaluate_inventory(db) -> dict:
                 rule_counts[item["rule"]] = rule_counts.get(item["rule"], 0) + 1
         else:
             compliant += 1
+    # 14 günlük trend (bkz. services/trends): kurallar sertifikanın değişmeyen alanlarını okur, bu yüzden
+    # bir günün sonucu = o gün envanterde olan sertifikaların bugünkü değerlendirmesi.
+    from app.services.trends import existed, series, trend_days
+    days = trend_days(utcnow())
+    bad = {c.id for c, _ in out_violations}
+    total = series(days, certs, lambda c, d: existed(c.created_at, d))
+    nonc = series(days, [c for c in certs if c.id in bad], lambda c, d: existed(c.created_at, d))
     return {
+        "trends": {"total_evaluated": total, "non_compliant": nonc,
+                   "compliant": [t - n for t, n in zip(total, nonc)],
+                   "ratio": [round(100 * (t - n) / t) if t else 100 for t, n in zip(total, nonc)]},
         "total_evaluated": len(certs),
         "compliant": compliant,
         "rule_counts": rule_counts,

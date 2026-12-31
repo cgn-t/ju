@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.services.trends import existed, series, trend_days
 from app.api.paging import MAX_PAGE_SIZE
 from app.core.textmatch import ci_like
 from app.api.schemas import (
@@ -140,6 +141,13 @@ def page_findings(page: int = Query(0, ge=0), size: int = Query(50, ge=1, le=MAX
                   .group_by(DiscoveredCertificate.status).all()):
         counts[st] = n
     counts["total"] = sum(counts[st] for st in _FINDING_STATUSES)
+    # 14 günlük kart trendleri: ilk görülme tarihine göre, bugünkü durumuyla (durum değişim geçmişi yok)
+    rows = db.query(DiscoveredCertificate.status, DiscoveredCertificate.first_seen_at).all()
+    days = trend_days(utcnow())
+    seen = lambda r, d: existed(r[1], d)  # noqa: E731
+    trends = {"total": series(days, rows, seen)}
+    for st in ("new", "in_inventory", "adopted"):
+        trends[st] = series(days, [r for r in rows if r[0] == st], seen)
     has_ct = db.query(DiscoveredCertificate.id).filter(DiscoveredCertificate.origin == "ct").first() is not None
     query = db.query(DiscoveredCertificate)
     if status in _FINDING_STATUSES:
@@ -158,7 +166,7 @@ def page_findings(page: int = Query(0, ge=0), size: int = Query(50, ge=1, le=MAX
     matched = _matched_map(db, findings)
     teams = _team_map(db, findings)
     return DiscoveryPage(items=[_finding_out(f, matched, teams) for f in findings], total=total,
-                         page=page, size=size, counts=counts, has_ct=has_ct)
+                         page=page, size=size, counts=counts, has_ct=has_ct, trends=trends)
 
 
 @router.get("/findings/counts")

@@ -566,6 +566,7 @@ class PolicyReportOut(BaseModel):
 
 class PolicyCountsOut(BaseModel):
     """Uyum özeti (ihlal listesi yok) — menü rozeti ve sayfa üst bilgisi için hafif uç."""
+    trends: dict[str, list[int]] = {}   # 14 günlük kart trendleri (bkz. services/trends)
     enabled: bool
     total_evaluated: int
     compliant: int
@@ -1005,6 +1006,7 @@ class ApplicationPage(PageMeta):
 class DiscoveryPage(PageMeta):
     items: list[DiscoveredCertificateOut]
     has_ct: bool = False
+    trends: dict[str, list[int]] = {}   # 14 günlük kart trendleri (bkz. services/trends)
 
 
 class ProposalPage(PageMeta):
@@ -1075,6 +1077,8 @@ class SummaryTotalsOut(BaseModel):
     missing_info: int
     missing_detail: MissingDetailOut
     status_counts: dict[str, int]
+    # 14 günlük trend: kart anahtarı → eskiden yeniye 14 değer (bkz. services/trends)
+    trends: dict[str, list[int]] = {}
 
 
 class MonthCount(BaseModel):
@@ -1122,6 +1126,7 @@ class TeamAttentionItem(BaseModel):
 
 class TeamDetailOut(TeamSummaryRow):
     expiring_soon_days: int
+    trends: dict[str, list[int]] = {}
     certificates_attention: list[TeamAttentionCert]
     pending: list[SummaryProposalOut]
     attention: list[TeamAttentionItem]

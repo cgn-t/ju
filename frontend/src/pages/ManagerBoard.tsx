@@ -43,12 +43,14 @@ export default function ManagerBoard() {
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
         <Box sx={TILE_GRID}>
           <SummaryTile label="Süresi dolmuş sertifika" value={t.expired} tone={t.expired ? 'error' : 'default'}
+                       trend={t.trends?.expired} goodWhenUp={false}
                        sub={t.expired ? `${t.expired_teams} ekipte` : 'Yok'} onClick={() => navigate('/certificates?f_valid=expired')} />
           <SummaryTile label={`${data.expiring_soon_days} gün içinde bitecek`} value={t.expiring_soon}
-                       tone={t.expiring_soon ? 'warning' : 'default'}
+                       tone={t.expiring_soon ? 'warning' : 'default'} trend={t.trends?.expiring_soon} goodWhenUp={false}
                        sub={t.nearest_days !== null && t.nearest_days !== undefined ? `En yakını ${dayText(t.nearest_days)} sonra` : undefined}
                        onClick={() => navigate('/certificates?f_valid=expiring')} />
           <SummaryTile label="Onay bekleyen talep" value={t.pending_proposals} tone={t.pending_proposals ? 'info' : 'default'}
+                       trend={t.trends?.pending_proposals} goodWhenUp={false}
                        sub={t.oldest_pending_days ? `En eskisi ${t.oldest_pending_days} gündür bekliyor` : undefined}
                        onClick={() => navigate('/proposals')} />
           <SummaryTile label="Canlıda EŞLEŞMİYOR" value={t.live_problems} tone={t.live_problems ? 'error' : 'default'}
